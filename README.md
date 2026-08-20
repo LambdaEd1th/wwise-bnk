@@ -8,6 +8,13 @@ media, exposes typed game-synchronization and environment settings, and
 provides an editable field model for every hierarchy layout described by
 Twinning across the supported Wwise generations.
 
+## Installation
+
+```toml
+[dependencies]
+bnk-archive = { git = "https://github.com/LambdaEd1th/bnk-archive" }
+```
+
 ## Coverage
 
 - Wwise bank versions 72, 88, 112, 113, 118, 120, 125, 128, 132, 134, 135,
@@ -88,7 +95,10 @@ Disable serialization dependencies when only binary I/O is needed:
 
 ```toml
 [dependencies]
-bnk-archive = { version = "0.1", default-features = false }
+bnk-archive = {
+    git = "https://github.com/LambdaEd1th/bnk-archive",
+    default-features = false,
+}
 ```
 
 ## Large banks
@@ -149,3 +159,7 @@ std::fs::write("Music-edited.bnk", to_bytes(&bank)?)?;
 The 16-byte alignment matches Twinning's SoundBank encoder. Replacing media
 rebuilds only the selected DIDX/DATA pair; unknown chunks, HIRC objects, and
 the remaining media stay in their original order.
+
+## License
+
+AGPL-3.0-or-later. See [LICENSE](LICENSE).

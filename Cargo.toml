@@ -7,8 +7,8 @@ authors = ["ed1th"]
 categories = ["encoding", "parser-implementations", "multimedia::audio"]
 keywords = ["wwise", "bnk", "soundbank", "audio"]
 readme = "README.md"
-license.workspace = true
-repository.workspace = true
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/LambdaEd1th/bnk-archive"
 description = "Lossless, version-aware reader and writer for Audiokinetic Wwise BNK sound banks"
 
 [features]
@@ -16,7 +16,10 @@ default = ["serde"]
 serde = ["dep:serde", "dep:serde_bytes"]
 
 [dependencies]
-byteorder.workspace = true
-serde = { workspace = true, optional = true }
-serde_bytes = { workspace = true, optional = true }
-thiserror.workspace = true
+byteorder = "1.5"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_bytes = { version = "0.11", optional = true }
+thiserror = "2"
+
+[package.metadata.docs.rs]
+all-features = true
