@@ -1,6 +1,6 @@
 [package]
 name = "bnk-archive"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 authors = ["ed1th"]
 categories = ["encoding", "parser-implementations", "multimedia::audio"]
@@ -15,10 +15,10 @@ default = ["serde"]
 serde = ["dep:serde", "dep:serde_bytes"]
 
 [dependencies]
-byteorder = "1.5.0"
-serde = { version = "1.0.229", features = ["derive"], optional = true }
+byteorder = "1.5.1"
+serde = { version = "1.0.230", features = ["derive"], optional = true }
 serde_bytes = { version = "0.11.19", optional = true }
-thiserror = "2.0.20"
+thiserror = "2.0.27"
 
 [package.metadata.docs.rs]
 all-features = true
