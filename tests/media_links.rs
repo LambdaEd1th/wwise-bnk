@@ -7,29 +7,9 @@ use wwise_bnk::{
     to_bytes,
 };
 
-fn pcm(looping: bool) -> Vec<u8> {
-    let mut wav = b"RIFF....WAVEfmt ".to_vec();
-    wav.extend(16u32.to_le_bytes());
-    wav.extend([1, 0, 1, 0]);
-    wav.extend(8000u32.to_le_bytes());
-    wav.extend(16000u32.to_le_bytes());
-    wav.extend([2, 0, 16, 0]);
-    if looping {
-        wav.extend(b"smpl");
-        wav.extend(60u32.to_le_bytes());
-        let mut words = [0u32; 15];
-        words[7] = 1;
-        words[11] = 20;
-        words[12] = 120;
-        wav.extend(words.into_iter().flat_map(u32::to_le_bytes));
-    }
-    wav.extend(b"data");
-    wav.extend(16000u32.to_le_bytes());
-    wav.extend([0; 16000]);
-    let size = wav.len() as u32 - 8;
-    wav[4..8].copy_from_slice(&size.to_le_bytes());
-    wav
-}
+#[path = "support/wem.rs"]
+mod wem;
+use wem::pcm;
 
 fn bank(data: Vec<u8>) -> SoundBank {
     let mut b = SoundBank {
@@ -223,4 +203,90 @@ fn reads_track_sources_once_and_retains_version_specific_modes() {
         BankLinks::new(&b).sources[1].source_type,
         AudioSourceType::Streamed
     );
+}
+
+#[test]
+fn cancellation_codec_conflict_and_ambiguous_sources_never_publish_partial_edits() {
+    let mut b = bank(pcm(false));
+    let location = BankLinks::new(&b).media[0].location;
+    let mut bad = sound(AudioSourceType::Embedded);
+    let HierarchyBody::Sound(body) = &mut bad.body else {
+        unreachable!()
+    };
+    body.source.plugin = 0x40001;
+    b.chunks.push(BankChunk::Hierarchy(vec![
+        sound(AudioSourceType::Embedded),
+        bad,
+    ]));
+    let original = b.clone();
+    assert!(matches!(
+        b.prepare_wem_replacement(location, pcm(true), 16),
+        Err(wwise_bnk::BnkError::WemCodecMismatch { .. })
+    ));
+    assert_eq!(b, original);
+    b.chunks.pop();
+    b.chunks
+        .push(BankChunk::Hierarchy(vec![sound(AudioSourceType::Embedded)]));
+    let original = b.clone();
+    let pending = b.prepare_wem_replacement(location, pcm(true), 16).unwrap();
+    assert_eq!(pending.affected_objects().count(), 1);
+    drop(pending);
+    assert_eq!(b, original);
+    b.chunks.extend(bank(pcm(false)).chunks);
+    let original = b.clone();
+    assert!(matches!(
+        b.prepare_wem_replacement(location, pcm(true), 16),
+        Err(wwise_bnk::BnkError::AmbiguousMedia { .. })
+    ));
+    assert_eq!(b, original);
+    let pending = b.prepare_wem_replacement(location, pcm(false), 16).unwrap();
+    assert!(pending.needs_review());
+}
+
+#[test]
+fn unwritable_streams_and_unknown_plugins_are_not_assumed_to_match() {
+    let full = pcm(false);
+    let mut b = bank(full.clone());
+    let loc = BankLinks::new(&b).media[0].location;
+    b.chunks.push(BankChunk::Hierarchy(vec![sound(
+        AudioSourceType::Prefetched,
+    )]));
+    let original = b.clone();
+    assert!(b.prepare_wem_replacement(loc, pcm(true), 16).is_err());
+    assert!(
+        b.prepare_wem_replacement(loc, full[..80].to_vec(), 16)
+            .is_err()
+    );
+    assert_eq!(b, original);
+    b.chunks.pop();
+    let mut unknown = sound(AudioSourceType::Embedded);
+    let HierarchyBody::Sound(body) = &mut unknown.body else {
+        unreachable!()
+    };
+    body.source.plugin = 0x00ef0001;
+    b.chunks.push(BankChunk::Hierarchy(vec![
+        unknown,
+        sound(AudioSourceType::Streamed),
+    ]));
+    let pending = b.prepare_wem_replacement(loc, pcm(true), 16).unwrap();
+    assert!(pending.needs_review());
+    pending.commit();
+    let links = BankLinks::new(&b);
+    assert_eq!(links.sources[0].resource_size, Some(pcm(true).len() as u32));
+    assert_eq!(links.sources[1].resource_size, Some(full.len() as u32));
+}
+
+#[test]
+fn a_new_length_must_not_make_a_unique_source_ambiguous() {
+    let mut b = bank(pcm(false));
+    b.chunks.extend(bank(pcm(true)).chunks);
+    b.chunks
+        .push(BankChunk::Hierarchy(vec![sound(AudioSourceType::Embedded)]));
+    let original = b.clone();
+    let loc = BankLinks::new(&b).media[0].location;
+    assert!(matches!(
+        b.prepare_wem_replacement(loc, pcm(true), 16),
+        Err(wwise_bnk::BnkError::AmbiguousMedia { .. })
+    ));
+    assert_eq!(b, original);
 }

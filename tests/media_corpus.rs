@@ -88,3 +88,60 @@ fn pvz2_media_and_remote_references_agree() {
     }
     assert_eq!(cross, 304);
 }
+
+#[test]
+#[ignore = "requires BNK_PVZ2_12_7_1"]
+fn local_replacement_updates_matching_sound_and_rejects_wrong_music_codec() {
+    let paths = support::fixtures("BNK_PVZ2_12_7_1", &["bnk"]);
+    let load = |name: &str| {
+        let file = paths
+            .iter()
+            .find(|p| p.file_name().unwrap().eq_ignore_ascii_case(name))
+            .unwrap();
+        from_bytes(&fs::read(file).unwrap()).unwrap()
+    };
+    let mut bank = load("JOUST.BNK");
+    let links = BankLinks::new(&bank);
+    let media = |id| {
+        links
+            .media
+            .iter()
+            .find(|m| m.entry.id == id)
+            .unwrap()
+            .location
+    };
+    let loc = media(375649433);
+    let replacement = bank.media_at(media(6917264)).unwrap().data.to_vec();
+    let old = bank.media_at(loc).unwrap().data.to_vec();
+    assert_ne!(old.len(), replacement.len());
+    bank.prepare_wem_replacement(loc, replacement.clone(), 16)
+        .unwrap()
+        .commit();
+    bank.validate().unwrap();
+    let encoded = to_bytes(&bank).unwrap();
+    let reopened = from_bytes(&encoded).unwrap();
+    assert_eq!(reopened.media_at(loc).unwrap().data, replacement);
+    let saved = BankLinks::new(&reopened);
+    assert_eq!(
+        saved,
+        SoundBankReader::new(Cursor::new(&encoded))
+            .unwrap()
+            .read_links()
+            .unwrap()
+    );
+    let sound = saved
+        .sources
+        .iter()
+        .find(|s| s.object_id == 24204842)
+        .unwrap();
+    assert_eq!(sound.resource_size, Some(replacement.len() as u32));
+
+    let mut track = load("LOD_WORLD_SFX.BNK");
+    let before = to_bytes(&track).unwrap();
+    let loc = track.build_index().embedded_media_locations(514724740)[0];
+    assert!(matches!(
+        track.prepare_wem_replacement(loc, old, 16),
+        Err(wwise_bnk::BnkError::WemCodecMismatch { .. })
+    ));
+    assert!(to_bytes(&track).unwrap() == before);
+}

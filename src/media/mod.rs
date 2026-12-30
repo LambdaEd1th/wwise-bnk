@@ -1,6 +1,7 @@
 //! Owned and borrowed embedded-media helpers.
 
 mod catalog;
+mod edit;
 mod inspect;
 mod layout;
 mod links;
@@ -10,6 +11,7 @@ use layout::{PairWrite, build_media_pair};
 pub(crate) use pair::{missing_data, validate_media_pairs};
 
 pub use catalog::{MediaCatalog, external_media_id};
+pub use edit::{MediaChange, WemReplacement};
 pub use inspect::{MediaInfo, WemInfo, matches_external_wem};
 pub use links::{BankLinks, MediaEntry, SourceReference};
 pub use wwise_wem::WemCodec;
@@ -55,7 +57,8 @@ impl SoundBank {
     /// Replace one embedded WEM within its containing DIDX/DATA
     /// pair.
     ///
-    /// This is the editor-friendly counterpart to [`Self::set_embedded_media`]:
+    /// Use [Self::prepare_wem_replacement] to synchronize HIRC when editing.
+    /// This is the low-level counterpart to [`Self::set_embedded_media`]:
     /// duplicate media identifiers and additional DIDX/DATA pairs remain
     /// unambiguous because the caller supplies a location from
     /// [`SoundBankIndex`](crate::SoundBankIndex). Other chunks and media keep
@@ -70,15 +73,14 @@ impl SoundBank {
         replacement: Vec<u8>,
         alignment: u32,
     ) -> Result<()> {
-        let original = self.media_at(location)?;
-        let current = MediaInfo::inspect(original.data);
+        location.check_pair()?;
+        let (entries, data) = self.media_pair(location.index_chunk)?;
+        let entry = location.entry(entries)?;
+        let current = MediaInfo::inspect(&data[entry.data_range(data.len())?]);
         if current.is_prefetch()
             || BankLinks::new(self).sources.iter().any(|source| {
-                source.media_id == original.id
-                    && source.source_type == crate::AudioSourceType::Prefetched
-                    && source
-                        .resource_size
-                        .is_none_or(|n| n as usize == original.data.len())
+                source.source_type == crate::AudioSourceType::Prefetched
+                    && source.matches_entry(entry)
             })
         {
             return Err(BnkError::invalid(

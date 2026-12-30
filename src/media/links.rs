@@ -27,10 +27,22 @@ pub struct SourceReference {
     pub media_id: u32,
     pub plugin: u32,
     pub source_type: AudioSourceType,
+    /// Byte offset for non-streamed sources in versions through 112.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub resource_offset: Option<u32>,
     pub resource_size: Option<u32>,
 }
 
 impl SourceReference {
+    /// Match the original DIDX geometry. An ID alone is often shared across
+    /// banks or by a prefetch and a full copy of one file.
+    pub fn matches_entry(&self, entry: MediaIndexEntry) -> bool {
+        self.source_type != AudioSourceType::Streamed
+            && self.media_id == entry.id
+            && self.resource_size.is_none_or(|n| n == 0 || n == entry.size)
+            && self.resource_offset.is_none_or(|n| n == entry.offset)
+    }
+
     /// Check the codec family for a known Wwise file plug-in. A stream has
     /// no stored prefix, so callers should also require a unique media ID.
     /// Unknown platform plug-ins are left undecided.
@@ -97,7 +109,12 @@ impl BankLinks {
         version: BankVersion,
     ) {
         for (object_index, object) in objects.iter().enumerate() {
-            let mut add = |source_index, media_id, plugin: u32, source_type, resource_size| {
+            let mut add = |source_index,
+                           media_id,
+                           plugin: u32,
+                           source_type,
+                           resource_offset,
+                           resource_size| {
                 // Generator plug-ins use a source ID but do not refer to a file.
                 if media_id == 0 || plugin & 0xf != 1 {
                     return;
@@ -113,23 +130,25 @@ impl BankLinks {
                     media_id,
                     plugin,
                     source_type,
+                    resource_offset,
                     resource_size,
                 });
             };
             match &object.body {
                 HierarchyBody::Sound(sound) => {
                     let s = &sound.source;
-                    add(0, s.resource, s.plugin, s.source_type, s.resource_size);
+                    add(
+                        0,
+                        s.resource,
+                        s.plugin,
+                        s.source_type,
+                        s.resource_offset,
+                        s.resource_size,
+                    );
                 }
                 HierarchyBody::MusicTrack(fields) => {
-                    for (i, id, plugin, mode, size) in track_sources(fields) {
-                        add(
-                            i,
-                            id,
-                            plugin,
-                            AudioSourceType::from_raw(version, mode),
-                            size,
-                        );
+                    for s in track_sources(fields, version) {
+                        add(s.index, s.id, s.plugin, s.mode, s.offset, s.size);
                     }
                 }
                 _ => {}
@@ -148,41 +167,52 @@ impl BankLinks {
     }
 }
 
-/// Walk the decoded source records in wire order. Never iterate an untrusted
-/// count or treat clip IDs and plug-in settings as additional sources.
+struct TrackSource {
+    index: usize,
+    id: u32,
+    plugin: u32,
+    mode: AudioSourceType,
+    offset: Option<u32>,
+    size: Option<u32>,
+}
+
+/// Visit each source record once. Clips and plug-in settings also carry IDs,
+/// so only consider fields belonging to the same explicit source record.
 fn track_sources(
     fields: &HierarchyFields,
-) -> impl Iterator<Item = (usize, u32, u32, u32, Option<u32>)> + '_ {
-    fields.fields.iter().enumerate().filter_map(|(pos, field)| {
-        let prefix = field.path.strip_suffix(".plugin_id")?;
-        let index = prefix
-            .strip_prefix("sources.items[")?
-            .strip_suffix(']')?
-            .parse()
-            .ok()?;
-        let HierarchyFieldValue::Identifier(plugin) = field.value else {
-            return None;
-        };
-        // At most six scalars can follow the plug-in ID in one source.
-        let value = |name: &str| {
-            let field = fields.fields[pos + 1..]
-                .iter()
-                .take(6)
-                .find(|f| f.path.strip_prefix(prefix) == Some(name))?;
-            match field.value {
-                HierarchyFieldValue::U8(n) => Some(u32::from(n)),
-                HierarchyFieldValue::U32(n) | HierarchyFieldValue::Identifier(n) => Some(n),
-                _ => None,
+    version: BankVersion,
+) -> impl Iterator<Item = TrackSource> + '_ {
+    fn record(path: &str) -> Option<(&str, &str)> {
+        path.strip_prefix("sources.items[")?.split_once("].")
+    }
+    fields
+        .fields
+        .chunk_by(|a, b| record(&a.path).map(|x| x.0) == record(&b.path).map(|x| x.0))
+        .filter_map(move |fields| {
+            let index = record(&fields.first()?.path)?.0.parse().ok()?;
+            let (mut plugin, mut id, mut mode, mut offset, mut size) =
+                (None, None, None, None, None);
+            for field in fields {
+                use HierarchyFieldValue::{Identifier, U8, U32};
+                match (record(&field.path)?.1, &field.value) {
+                    ("plugin_id", Identifier(n)) => plugin = Some(*n),
+                    ("resource_id", Identifier(n)) => id = Some(*n),
+                    ("source_type", U8(n)) => mode = Some(u32::from(*n)),
+                    ("source_type", U32(n)) => mode = Some(*n),
+                    ("resource_offset", U32(n)) => offset = Some(*n),
+                    ("resource_size", U32(n)) => size = Some(*n),
+                    _ => {}
+                }
             }
-        };
-        Some((
-            index,
-            value(".resource_id")?,
-            plugin,
-            value(".source_type")?,
-            value(".resource_size"),
-        ))
-    })
+            Some(TrackSource {
+                index,
+                id: id?,
+                plugin: plugin?,
+                mode: AudioSourceType::from_raw(version, mode?),
+                offset,
+                size,
+            })
+        })
 }
 
 impl<R: Read + Seek> SoundBankReader<R> {

@@ -1365,3 +1365,6 @@ fn hierarchy_integer_signedness_matches_twinning_wire_types() {
         Some(HierarchyFieldValue::U32(0))
     ));
 }
+
+#[path = "versions/edits.rs"]
+mod edits;

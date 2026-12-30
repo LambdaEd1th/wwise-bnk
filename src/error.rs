@@ -52,6 +52,12 @@ pub enum BnkError {
         context: &'static str,
     },
 
+    #[error("media {id} conflicts with plug-in {plugin:#010x} on hierarchy object {object}")]
+    WemCodecMismatch { id: u32, object: u32, plugin: u32 },
+
+    #[error("media {id} cannot be resolved uniquely for hierarchy object {object}")]
+    AmbiguousMedia { id: u32, object: u32 },
+
     #[error("media {id} points outside DATA: offset {offset}, size {size}, DATA length {data_len}")]
     MediaOutOfBounds {
         id: u32,

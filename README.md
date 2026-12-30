@@ -140,15 +140,17 @@ for media in bank.embedded_media()? {
 Call `SoundBank::build_index()` when an editor repeatedly resolves HIRC or WEM
 identifiers. Rebuild the index after mutating the bank.
 
-An editor can replace one exact embedded-media occurrence—even when identifiers
-are duplicated or a bank contains multiple DIDX/DATA pairs—without changing
-other chunks:
+For a complete WEM, prepare the edit before changing the document. Inspect
+`changes()`, `affected_objects()`, and `needs_review()` against any other
+open banks. Dropping the edit cancels it. Committing updates unambiguous
+Sound and MusicTrack references, including moved offsets through version
+112. Known codec conflicts and ambiguous reference rewrites return errors.
 
 ```rust
 use wwise_bnk::{EmbeddedMediaLocation, from_bytes, to_bytes};
 
 let mut bank = from_bytes(&std::fs::read("Music.bnk")?)?;
-bank.replace_embedded_media(
+let edit = bank.prepare_wem_replacement(
     EmbeddedMediaLocation {
         index_chunk: 0,
         data_chunk: 1,
@@ -157,14 +159,17 @@ bank.replace_embedded_media(
     std::fs::read("replacement.wem")?,
     16,
 )?;
+edit.commit();
 std::fs::write("Music-edited.bnk", to_bytes(&bank)?)?;
 
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-The 16-byte alignment matches Twinning's SoundBank encoder. Replacing media
-rebuilds only the selected DIDX/DATA pair; unknown chunks, HIRC objects, and
-the remaining media stay in their original order.
+Use the lower-level `replace_embedded_media` to change only the specified
+DIDX/DATA pair and leave HIRC untouched. Both APIs preserve padding for
+disjoint equal-size edits with compatible alignment. Other edits repack
+the selected pair once, borrowing all unchanged payloads. Alignment 16
+matches Twinning's SoundBank encoder.
 
 ## Linked audio and prefetch safety
 
