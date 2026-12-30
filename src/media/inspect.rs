@@ -1,6 +1,5 @@
 //! Inspect an individual DIDX payload without decoding or copying its audio.
-use std::{io::Cursor, ops::Range};
-use wwise_wem::{WemChunk, WemCodec, WemMetadata, WemReader};
+pub use wwise_wem::WemInfo;
 
 /// Non-audio payloads sometimes occupy the same index as WEMs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,101 +72,6 @@ fn is_effect(bytes: &[u8]) -> bool {
         && word(12) & 0xff != 0
         && 0x30 + u64::from(word(0x1c)) * 2 <= bytes.len() as u64)
         || (word(4) == 0x44480000 && word(8) == 0x45fa0000 && word(0x1c) == 0x80)
-}
-
-/// Container metadata. Sample counts refer to the declared full stream, even
-/// when the bank only stores the first packets. No codec is initialized.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WemInfo {
-    pub header: WemMetadata,
-    pub samples: Option<u64>,
-    /// First valid sampler loop, in frames. End is exclusive.
-    pub loop_range: Option<Range<u64>>,
-}
-
-impl WemInfo {
-    pub fn inspect(bytes: &[u8]) -> Option<Self> {
-        let mut reader = WemReader::new(Cursor::new(bytes)).ok()?;
-        let header = reader.metadata().clone();
-        let chunks = reader.chunks().clone();
-        let mut field = |chunk: WemChunk, offset| {
-            let mut buf = [0; 4];
-            reader.read_chunk_exact(chunk, offset, &mut buf).ok()?;
-            Some(u64::from(if header.endian.is_little() {
-                u32::from_le_bytes(buf)
-            } else {
-                u32::from_be_bytes(buf)
-            }))
-        };
-        let size = u64::from(header.declared_data_size);
-        let block = u64::from(header.block_align);
-        let samples = match header.codec {
-            WemCodec::Pcm | WemCodec::ExtensiblePcm => size.checked_div(block),
-            WemCodec::ImaAdpcm | WemCodec::PtAdpcm => {
-                let channels = u64::from(header.channels);
-                match block / channels {
-                    n @ (36 | 260) if block.is_multiple_of(channels) => {
-                        Some(size / block * ((n - 4) * 2))
-                    }
-                    _ => None,
-                }
-            }
-            WemCodec::Vorbis => match chunks.vorb {
-                Some(vorb) => field(vorb, 0),
-                None => chunks
-                    .fmt
-                    .filter(|fmt| fmt.size() == 0x42)
-                    .and_then(|fmt| field(fmt, 0x18)),
-            },
-            codec if codec.is_opus() => chunks.fmt.and_then(|fmt| field(fmt, 0x18)),
-            _ => None,
-        }
-        .filter(|&n| n > 0);
-        let loop_range = chunks.smpl.and_then(|chunk| {
-            if field(chunk, 0x1c)? == 0 {
-                return None;
-            }
-            let start = field(chunk, 0x2c)?;
-            let end = match field(chunk, 0x30)? {
-                0 => samples?,
-                last => last + 1,
-            };
-            (start < end && samples.is_none_or(|count| end <= count)).then_some(start..end)
-        });
-        Some(Self {
-            header,
-            samples,
-            loop_range,
-        })
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        if self.header.codec.is_opus() {
-            48_000
-        } else {
-            self.header.sample_rate
-        }
-    }
-
-    /// Full duration rounded to milliseconds. With no sample count this
-    /// is an estimate based on the container's average byte rate.
-    pub fn duration_ms(&self) -> Option<u64> {
-        let (units, rate) = match self.samples {
-            Some(n) => (n, u64::from(self.sample_rate())),
-            None => (
-                u64::from(self.header.declared_data_size),
-                u64::from(self.header.average_bytes_per_second),
-            ),
-        };
-        (units.checked_mul(1000)?.checked_add(rate / 2)?).checked_div(rate)
-    }
-
-    /// A complete external or replacement WEM must contain its declared data.
-    pub fn is_complete(&self) -> bool {
-        !self.header.is_prefetch()
-            && self.header.data_size != 0
-            && self.header.data_offset + self.header.data_size <= self.header.declared_riff_size
-    }
 }
 
 /// Verify an external file by its WEM framing, exact declared length and

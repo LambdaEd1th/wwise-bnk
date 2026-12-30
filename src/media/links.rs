@@ -49,7 +49,10 @@ impl SourceReference {
     pub fn matches_codec(&self, codec: super::WemCodec) -> Option<bool> {
         use super::WemCodec;
         Some(match self.plugin {
-            0x0001_0001 => matches!(codec, WemCodec::Pcm | WemCodec::ExtensiblePcm),
+            0x0001_0001 => matches!(
+                codec,
+                WemCodec::Pcm | WemCodec::ExtensiblePcm | WemCodec::FloatPcm
+            ),
             0x0002_0001 => matches!(codec, WemCodec::ImaAdpcm | WemCodec::PtAdpcm),
             0x0004_0001 => codec == WemCodec::Vorbis,
             0x000a_0001 => codec == WemCodec::Aac,

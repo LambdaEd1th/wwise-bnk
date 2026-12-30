@@ -322,3 +322,40 @@ fn opaque_sources_are_preserved_and_require_review() {
     let pending = b.prepare_wem_replacement(loc, pcm(false), 16).unwrap();
     assert!(pending.needs_review());
 }
+
+#[test]
+fn media_uses_wem_playback_frames_without_decoding_switch_opus() {
+    let mut raw = vec![0; 68];
+    raw[..4].copy_from_slice(b"RIFF");
+    raw[8..16].copy_from_slice(b"WAVEfmt ");
+    raw[16] = 40;
+    raw[20..22].copy_from_slice(&0x3039_u16.to_le_bytes());
+    raw[22] = 1;
+    raw[24..28].copy_from_slice(&24_000u32.to_le_bytes());
+    raw[36] = 22;
+    raw[44..48].copy_from_slice(&900u32.to_le_bytes());
+    raw[60..64].copy_from_slice(b"data");
+    raw[64] = 22;
+    raw.extend([0, 0, 0, 3, 0, 0, 0, 0, 0xf8, 0xff, 0xfe].repeat(2));
+    let len = raw.len() as u32 - 8;
+    raw[4..8].copy_from_slice(&len.to_le_bytes());
+    let direct: wwise_wem::WemInfo = WemInfo::inspect(&raw).unwrap();
+    assert_eq!(direct.header.sample_rate, 24_000);
+    assert_eq!(
+        (direct.samples, direct.sample_rate(), direct.duration_ms()),
+        (Some(1800), 48_000, Some(38))
+    );
+    assert_eq!(MediaInfo::inspect(&raw), MediaInfo::Wem(direct.clone()));
+    let prefix = &raw[..raw.len() - 5];
+    let info = WemInfo::inspect(prefix).unwrap();
+    assert_eq!(info.duration_ms(), direct.duration_ms());
+    assert!(!info.is_complete());
+    assert!(matches_external_wem(prefix, &raw));
+}
+
+#[test]
+fn rejects_replacement_audio_extending_beyond_its_riff() {
+    let mut raw = pcm(false);
+    raw[4..8].copy_from_slice(&40u32.to_le_bytes());
+    assert_eq!(MediaInfo::inspect(&raw), MediaInfo::InvalidWem);
+}

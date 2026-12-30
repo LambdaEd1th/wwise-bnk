@@ -179,10 +179,13 @@ matches Twinning's SoundBank encoder.
 
 Use `MediaInfo::inspect` on an exact DIDX slice to classify WEM, Wwise
 MIDI, ADM3, FX, empty and unknown entries. Inspection uses the container
-reader from `wwise-wem` with codec features disabled. WEM metadata includes
-the codec, channels, sample rate, declared duration, first valid sample
-loop and available bytes. A short stream may be a prefetch or a truncated
-file. A matching filename alone cannot establish which.
+reader from `wwise-wem` with codec features disabled. `media::WemInfo`
+re-exports the same metadata type. `info.header.sample_rate` retains the
+source clock. Use `info.sample_rate()` for `samples` and `loop_range`,
+including Switch Opus at 48 kHz. The duration describes the full stream
+when known, including supported AAC edits. Check `info.is_complete()`
+and `info.header.data_size` separately. A short stream may be a prefetch
+or a truncated file. A matching filename alone cannot establish which.
 
 ```rust
 use wwise_bnk::{SoundBank, media::{BankLinks, MediaCatalog, matches_external_wem}};
