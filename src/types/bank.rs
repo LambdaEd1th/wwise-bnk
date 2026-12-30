@@ -81,6 +81,13 @@ pub struct SoundBank {
     pub chunks: Vec<BankChunk>,
 }
 
+/// Successful structural validation with a separate compatibility result.
+#[derive(Debug)]
+pub struct ValidationReport {
+    /// Additional top-level constraints used by the Twinning encoder.
+    pub twinning: Result<()>,
+}
+
 impl SoundBank {
     pub fn version(&self) -> BankVersion {
         self.header.version
@@ -101,13 +108,23 @@ impl SoundBank {
     /// Validate every known chunk and structured HIRC object using the
     /// crate's canonical, lossless model.
     pub fn validate(&self) -> Result<()> {
-        crate::binary::validate_sound_bank(self, false)
+        self.version().ensure_supported()?;
+        crate::to_writer(self, std::io::sink())
+    }
+
+    /// Validate once, distinguishing structural failures from chunk-order
+    /// warnings. Media and unknown chunk payloads are borrowed throughout.
+    pub fn validation_report(&self) -> Result<ValidationReport> {
+        self.validate()?;
+        Ok(ValidationReport {
+            twinning: crate::container::validate_twinning_chunks(self.version(), &self.chunks),
+        })
     }
 
     /// Validate the bank against Twinning's stricter top-level chunk order in
     /// addition to all canonical field constraints.
     pub fn validate_twinning_compatibility(&self) -> Result<()> {
-        crate::binary::validate_sound_bank(self, true)
+        self.validation_report()?.twinning
     }
 }
 

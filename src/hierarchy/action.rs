@@ -1,10 +1,11 @@
 //! Event-action and dialogue-event field layouts.
 
+use super::FieldOutput;
 use super::{
     FieldReader, HierarchyFields, indexed, parse_association_paths, parse_common_properties,
 };
 use crate::error::{BnkError, Result};
-use crate::limits::{DecodeLimits, ValidationMode};
+use crate::limits::DecodeOptions;
 use crate::semantics::{CommonPropertyDomain, EnumerationKind, PackedLayout};
 use crate::version::BankVersion;
 
@@ -12,10 +13,10 @@ pub(crate) fn decode_dialogue_fields(
     bytes: &[u8],
     offset: usize,
     version: BankVersion,
-    validation: ValidationMode,
-    limits: DecodeLimits,
+    options: DecodeOptions,
+    output: FieldOutput,
 ) -> Result<HierarchyFields> {
-    let mut reader = FieldReader::new(bytes, offset, validation, limits);
+    let mut reader = FieldReader::new(bytes, offset, options, output);
     let depth = reader.u32("association.depth")? as usize;
     for index in 0..depth {
         reader.id(format!("association.arguments[{index}].group_id"))?;
@@ -53,10 +54,10 @@ pub(crate) fn decode_event_action_fields(
     offset: usize,
     version: BankVersion,
     action_type: u8,
-    validation: ValidationMode,
-    limits: DecodeLimits,
+    options: DecodeOptions,
+    output: FieldOutput,
 ) -> Result<HierarchyFields> {
-    let mut reader = FieldReader::new(bytes, offset, validation, limits);
+    let mut reader = FieldReader::new(bytes, offset, options, output);
     parse_common_properties(
         &mut reader,
         "properties",

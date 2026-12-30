@@ -1,15 +1,16 @@
 //! Canonical and lossless chunk encoding.
 
+use std::borrow::Cow;
 use std::io::Write;
 
 use byteorder::{LittleEndian, WriteBytesExt};
 
-use super::reader::{check_count_fit, ensure_enumeration, validate_twinning_chunks};
+use super::reader::{check_count_fit, ensure_enumeration};
 use crate::error::{BnkError, Result};
 use crate::hierarchy::{
-    HierarchyFields, decode_dialogue_fields, decode_event_action_fields, decode_fields,
+    FieldOutput, HierarchyFields, decode_dialogue_fields, decode_event_action_fields, decode_fields,
 };
-use crate::limits::{DecodeLimits, ValidationMode};
+use crate::limits::DecodeOptions;
 use crate::media::validate_media_pairs;
 use crate::semantics::{EnumerationKind, PackedLayout};
 use crate::types::*;
@@ -21,32 +22,13 @@ enum CountWidth {
     U32,
 }
 
-pub(crate) fn validate_sound_bank(bank: &SoundBank, twinning_compatible: bool) -> Result<()> {
-    bank.version().ensure_supported()?;
-    validate_media_pairs(&bank.chunks)?;
-    if twinning_compatible {
-        validate_twinning_chunks(bank.version(), &bank.chunks)?;
-    }
-    encode_header(&bank.header)?;
-    for chunk in &bank.chunks {
-        encode_chunk(chunk, bank.version())?;
-    }
-    Ok(())
-}
-
 pub fn to_writer(bank: &SoundBank, mut writer: impl Write) -> Result<()> {
     validate_media_pairs(&bank.chunks)?;
     let header = encode_header(&bank.header)?;
     write_chunk_to(&mut writer, ChunkId::BKHD, &header)?;
     for chunk in &bank.chunks {
-        match chunk {
-            BankChunk::MediaData(data) => write_chunk_to(&mut writer, ChunkId::DATA, data)?,
-            BankChunk::Unknown(raw) => write_chunk_to(&mut writer, raw.id, &raw.data)?,
-            _ => {
-                let data = encode_chunk(chunk, bank.header.version)?;
-                write_chunk_to(&mut writer, chunk.id(), &data)?;
-            }
-        }
+        let data = encode_chunk(chunk, bank.header.version)?;
+        write_chunk_to(&mut writer, chunk.id(), &data)?;
     }
     Ok(())
 }
@@ -90,18 +72,19 @@ fn encode_header(header: &BankHeader) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn encode_chunk(chunk: &BankChunk, version: BankVersion) -> Result<Vec<u8>> {
-    match chunk {
+fn encode_chunk(chunk: &BankChunk, version: BankVersion) -> Result<Cow<'_, [u8]>> {
+    let bytes = match chunk {
         BankChunk::MediaIndex(entries) => encode_media_index(entries),
-        BankChunk::MediaData(data) => Ok(data.clone()),
+        BankChunk::MediaData(data) => return Ok(Cow::Borrowed(data)),
         BankChunk::Plugins(plugins) => encode_plugins(plugins, version),
         BankChunk::GameSynchronization(value) => encode_game_synchronization(value, version),
         BankChunk::Hierarchy(objects) => encode_hierarchy(objects, version),
         BankChunk::References(references) => encode_references(references),
         BankChunk::Environments(settings) => encode_environments(settings, version),
         BankChunk::Platform(platform) => encode_platform(platform, version),
-        BankChunk::Unknown(chunk) => Ok(chunk.data.clone()),
-    }
+        BankChunk::Unknown(chunk) => return Ok(Cow::Borrowed(&chunk.data)),
+    }?;
+    Ok(Cow::Owned(bytes))
 }
 
 fn encode_media_index(entries: &[MediaIndexEntry]) -> Result<Vec<u8>> {
@@ -613,116 +596,63 @@ fn encode_hierarchy(objects: &[HierarchyObject], version: BankVersion) -> Result
                 ));
             }
         }
-        validate_hierarchy_body_structure(object.kind, &object.body, version)?;
-        let body = encode_hierarchy_body(&object.body, version)?;
-        let length = body.len().checked_add(4).ok_or(BnkError::IntegerOverflow {
-            context: "HIRC object length",
-        })?;
+        output.push(object.type_code);
+        let length_at = output.len();
+        output.extend_from_slice(&[0; 4]);
+        output.extend_from_slice(&object.id.to_le_bytes());
+        encode_hierarchy_body(&mut output, object.kind, &object.body, version)?;
+        let length = output.len() - length_at - 4;
         let length = u32::try_from(length).map_err(|_| BnkError::LimitExceeded {
             resource: "HIRC object bytes",
             requested: length as u64,
             limit: u32::MAX as u64,
         })?;
-        output.push(object.type_code);
-        output.write_u32::<LittleEndian>(length).expect("Vec write");
-        output
-            .write_u32::<LittleEndian>(object.id)
-            .expect("Vec write");
-        output.extend_from_slice(&body);
+        output[length_at..length_at + 4].copy_from_slice(&length.to_le_bytes());
     }
     Ok(output)
 }
 
-fn validate_hierarchy_fields(
-    kind: HierarchyKind,
+// Write each field sequence once. Re-read that exact span with the strict
+// schema, without constructing a second editable object.
+fn append_fields(
+    output: &mut Vec<u8>,
     fields: &HierarchyFields,
+    kind: HierarchyKind,
     version: BankVersion,
+    action_type: Option<u8>,
 ) -> Result<()> {
     fields.validate_semantics()?;
-    let bytes = fields.to_bytes()?;
-    decode_fields(
-        kind,
-        &bytes,
-        0,
-        version,
-        ValidationMode::Strict,
-        DecodeLimits::default(),
-    )?;
+    let start = output.len();
+    fields.write_to(output)?;
+    let bytes = &output[start..];
+    let options = DecodeOptions::default();
+    match action_type {
+        Some(action) => {
+            decode_event_action_fields(bytes, 0, version, action, options, FieldOutput::Check)?
+        }
+        None if kind == HierarchyKind::DialogueEvent => {
+            decode_dialogue_fields(bytes, 0, version, options, FieldOutput::Check)?
+        }
+        None => decode_fields(kind, bytes, 0, version, options, FieldOutput::Check)?,
+    };
     Ok(())
 }
 
-fn validate_hierarchy_body_structure(
+fn encode_hierarchy_body(
+    output: &mut Vec<u8>,
     kind: HierarchyKind,
     body: &HierarchyBody,
     version: BankVersion,
 ) -> Result<()> {
     match body {
-        HierarchyBody::EventAction(value) => {
-            value.payload.validate_semantics()?;
-            let bytes = value.payload.to_bytes()?;
-            decode_event_action_fields(
-                &bytes,
-                0,
-                version,
-                value.action_type,
-                ValidationMode::Strict,
-                DecodeLimits::default(),
-            )?;
-        }
-        HierarchyBody::DialogueEvent(value) => {
-            value.association.validate_semantics()?;
-            let bytes = value.association.to_bytes()?;
-            decode_dialogue_fields(
-                &bytes,
-                0,
-                version,
-                ValidationMode::Strict,
-                DecodeLimits::default(),
-            )?;
-        }
-        HierarchyBody::Sound(value) => {
-            validate_hierarchy_fields(HierarchyKind::Sound, &value.settings, version)?;
-        }
-        HierarchyBody::Effect(value)
-        | HierarchyBody::Source(value)
-        | HierarchyBody::AudioDevice(value) => {
-            validate_hierarchy_fields(kind, &value.settings, version)?;
-        }
-        HierarchyBody::AudioBus(value) | HierarchyBody::AuxiliaryAudioBus(value) => {
-            validate_hierarchy_fields(kind, &value.settings, version)?;
-        }
-        HierarchyBody::Attenuation(value)
-        | HierarchyBody::LowFrequencyOscillatorModulator(value)
-        | HierarchyBody::EnvelopeModulator(value)
-        | HierarchyBody::TimeModulator(value)
-        | HierarchyBody::SoundPlaylistContainer(value)
-        | HierarchyBody::SoundSwitchContainer(value)
-        | HierarchyBody::SoundBlendContainer(value)
-        | HierarchyBody::ActorMixer(value)
-        | HierarchyBody::MusicTrack(value)
-        | HierarchyBody::MusicSegment(value)
-        | HierarchyBody::MusicPlaylistContainer(value)
-        | HierarchyBody::MusicSwitchContainer(value) => {
-            validate_hierarchy_fields(kind, value, version)?;
-        }
-        HierarchyBody::StatefulPropertySetting(_)
-        | HierarchyBody::Event(_)
-        | HierarchyBody::Raw(_) => {}
-    }
-    Ok(())
-}
-
-fn encode_hierarchy_body(body: &HierarchyBody, version: BankVersion) -> Result<Vec<u8>> {
-    match body {
         HierarchyBody::StatefulPropertySetting(value) => {
-            let mut output = Vec::new();
             let width = if version.before(128) {
                 CountWidth::U8
             } else {
                 CountWidth::U16
             };
             write_count(
-                &mut output,
+                output,
                 value.values.len(),
                 width,
                 "stateful property values",
@@ -747,22 +677,21 @@ fn encode_hierarchy_body(body: &HierarchyBody, version: BankVersion) -> Result<V
                     .write_u32::<LittleEndian>(item.value.to_bits())
                     .expect("Vec write");
             }
-            Ok(output)
+            Ok(())
         }
         HierarchyBody::Event(value) => {
-            let mut output = Vec::new();
             let width = if version.before(125) {
                 CountWidth::U32
             } else {
                 CountWidth::U8
             };
-            write_count(&mut output, value.actions.len(), width, "event actions")?;
+            write_count(output, value.actions.len(), width, "event actions")?;
             for action in &value.actions {
                 output
                     .write_u32::<LittleEndian>(*action)
                     .expect("Vec write");
             }
-            Ok(output)
+            Ok(())
         }
         HierarchyBody::EventAction(value) => {
             if EnumerationKind::EventActionType
@@ -808,21 +737,21 @@ fn encode_hierarchy_body(body: &HierarchyBody, version: BankVersion) -> Result<V
                     format!("unknown packed mode {mode}"),
                 ));
             }
-            let payload = value.payload.to_bytes()?;
-            let mut output = Vec::with_capacity(7 + payload.len());
             output.push(value.scope_and_mode);
             output.push(value.action_type);
             output
                 .write_u32::<LittleEndian>(value.target)
                 .expect("Vec write");
             output.push(value.u1);
-            output.extend_from_slice(&payload);
-            Ok(output)
+            append_fields(
+                output,
+                &value.payload,
+                kind,
+                version,
+                Some(value.action_type),
+            )
         }
         HierarchyBody::DialogueEvent(value) => {
-            let mut output = Vec::with_capacity(
-                usize::from(value.probability.is_some()) + value.association.fields.len(),
-            );
             if version.at_least(88) {
                 output.push(value.probability.ok_or_else(|| {
                     BnkError::invalid(
@@ -838,34 +767,28 @@ fn encode_hierarchy_body(body: &HierarchyBody, version: BankVersion) -> Result<V
                     "the probability is stored inside the association before Wwise 88",
                 ));
             }
-            output.extend_from_slice(&value.association.to_bytes()?);
-            Ok(output)
+            append_fields(output, &value.association, kind, version, None)
         }
         HierarchyBody::Sound(value) => {
-            let mut output = Vec::new();
-            encode_audio_source(&mut output, &value.source, version)?;
-            output.extend_from_slice(&value.settings.to_bytes()?);
-            Ok(output)
+            encode_audio_source(output, &value.source, version)?;
+            append_fields(output, &value.settings, kind, version, None)
         }
         HierarchyBody::Effect(value)
         | HierarchyBody::Source(value)
         | HierarchyBody::AudioDevice(value) => {
-            let mut output = Vec::new();
             output
                 .write_u32::<LittleEndian>(value.plugin)
                 .expect("Vec write");
             write_count(
-                &mut output,
+                output,
                 value.expand.len(),
                 CountWidth::U32,
                 "HIRC plug-in expand",
             )?;
             output.extend_from_slice(&value.expand);
-            output.extend_from_slice(&value.settings.to_bytes()?);
-            Ok(output)
+            append_fields(output, &value.settings, kind, version, None)
         }
         HierarchyBody::AudioBus(value) | HierarchyBody::AuxiliaryAudioBus(value) => {
-            let mut output = Vec::new();
             output
                 .write_u32::<LittleEndian>(value.parent)
                 .expect("Vec write");
@@ -890,8 +813,7 @@ fn encode_hierarchy_body(body: &HierarchyBody, version: BankVersion) -> Result<V
                     ),
                 ));
             }
-            output.extend_from_slice(&value.settings.to_bytes()?);
-            Ok(output)
+            append_fields(output, &value.settings, kind, version, None)
         }
         HierarchyBody::Attenuation(value)
         | HierarchyBody::LowFrequencyOscillatorModulator(value)
@@ -904,8 +826,13 @@ fn encode_hierarchy_body(body: &HierarchyBody, version: BankVersion) -> Result<V
         | HierarchyBody::MusicTrack(value)
         | HierarchyBody::MusicSegment(value)
         | HierarchyBody::MusicPlaylistContainer(value)
-        | HierarchyBody::MusicSwitchContainer(value) => value.to_bytes(),
-        HierarchyBody::Raw(bytes) => Ok(bytes.clone()),
+        | HierarchyBody::MusicSwitchContainer(value) => {
+            append_fields(output, value, kind, version, None)
+        }
+        HierarchyBody::Raw(bytes) => {
+            output.extend_from_slice(bytes);
+            Ok(())
+        }
     }
 }
 

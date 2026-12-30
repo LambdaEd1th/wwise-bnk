@@ -4,8 +4,11 @@ use std::io::Read;
 
 use byteorder::{ByteOrder, LittleEndian};
 
+use crate::container::validate_twinning_chunks;
 use crate::error::{BnkError, Result};
-use crate::hierarchy::{decode_dialogue_fields, decode_event_action_fields, decode_fields};
+use crate::hierarchy::{
+    FieldOutput, decode_dialogue_fields, decode_event_action_fields, decode_fields,
+};
 use crate::limits::{DecodeLimits, DecodeOptions, ValidationMode};
 use crate::media::validate_media_pairs;
 use crate::semantics::{EnumerationKind, PackedLayout};
@@ -392,20 +395,6 @@ pub(crate) fn parse_media_index(
         });
     }
     Ok(entries)
-}
-
-pub(crate) fn validate_twinning_chunks(version: BankVersion, chunks: &[BankChunk]) -> Result<()> {
-    if let Some(BankChunk::Unknown(raw)) = chunks
-        .iter()
-        .find(|chunk| matches!(chunk, BankChunk::Unknown(_)))
-    {
-        return Err(BnkError::invalid(
-            "Twinning chunk sequence",
-            0,
-            format!("unknown chunk {:?} is not part of Twinning's model", raw.id),
-        ));
-    }
-    crate::container::validate_twinning_chunk_ids(version, chunks.iter().map(BankChunk::id))
 }
 
 fn parse_plugins(
@@ -947,8 +936,8 @@ fn parse_hierarchy_body(
                 payload_offset,
                 version,
                 action_type,
-                options.validation,
-                options.limits,
+                options,
+                FieldOutput::Edit,
             )?;
             Ok(HierarchyBody::EventAction(EventAction {
                 scope_and_mode,
@@ -971,8 +960,8 @@ fn parse_hierarchy_body(
                 association_bytes,
                 association_offset,
                 version,
-                options.validation,
-                options.limits,
+                options,
+                FieldOutput::Edit,
             )?;
             Ok(HierarchyBody::DialogueEvent(DialogueEvent {
                 probability,
@@ -989,8 +978,8 @@ fn parse_hierarchy_body(
                 settings_bytes,
                 settings_offset,
                 version,
-                options.validation,
-                options.limits,
+                options,
+                FieldOutput::Edit,
             )?;
             Ok(HierarchyBody::Sound(SoundHierarchyObject {
                 source,
@@ -1013,8 +1002,8 @@ fn parse_hierarchy_body(
                 settings_bytes,
                 settings_offset,
                 version,
-                options.validation,
-                options.limits,
+                options,
+                FieldOutput::Edit,
             )?;
             let value = PluginHierarchyObject {
                 plugin,
@@ -1043,8 +1032,8 @@ fn parse_hierarchy_body(
                 settings_bytes,
                 settings_offset,
                 version,
-                options.validation,
-                options.limits,
+                options,
+                FieldOutput::Edit,
             )?;
             let value = BusHierarchyObject {
                 parent,
@@ -1069,14 +1058,7 @@ fn parse_hierarchy_body(
         | HierarchyKind::MusicSegment
         | HierarchyKind::MusicPlaylistContainer
         | HierarchyKind::MusicSwitchContainer => {
-            let fields = decode_fields(
-                kind,
-                bytes,
-                offset,
-                version,
-                options.validation,
-                options.limits,
-            )?;
+            let fields = decode_fields(kind, bytes, offset, version, options, FieldOutput::Edit)?;
             Ok(match kind {
                 HierarchyKind::Attenuation => HierarchyBody::Attenuation(fields),
                 HierarchyKind::LowFrequencyOscillatorModulator => {

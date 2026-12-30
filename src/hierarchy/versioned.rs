@@ -10,9 +10,10 @@ use audio::{
 use containers::{parse_blend_container, parse_playlist_container, parse_switch_container};
 use music::{parse_music_playlist, parse_music_segment, parse_music_switch, parse_music_track};
 
+use super::FieldOutput;
 use crate::error::{BnkError, Result};
 use crate::hierarchy::{FieldReader, HierarchyFields, parse_children};
-use crate::limits::{DecodeLimits, ValidationMode};
+use crate::limits::DecodeOptions;
 use crate::types::HierarchyKind;
 use crate::version::BankVersion;
 
@@ -21,10 +22,10 @@ pub(crate) fn decode_fields(
     bytes: &[u8],
     offset: usize,
     version: BankVersion,
-    validation: ValidationMode,
-    limits: DecodeLimits,
+    options: DecodeOptions,
+    output: FieldOutput,
 ) -> Result<HierarchyFields> {
-    let mut reader = FieldReader::new(bytes, offset, validation, limits);
+    let mut reader = FieldReader::new(bytes, offset, options, output);
     match kind {
         HierarchyKind::Sound => parse_parameter_node(&mut reader, "node", version)?,
         HierarchyKind::AudioBus | HierarchyKind::AuxiliaryAudioBus => {

@@ -1,12 +1,10 @@
 //! Lossless typed field representation and versioned HIRC layouts.
 
 use crate::error::{BnkError, Result};
-use crate::limits::{DecodeLimits, ValidationMode};
 use crate::semantics::{
     CommonPropertyDomain, CommonPropertyValueKind, EnumerationKind, HierarchyFieldSemantic,
     common_property_descriptor,
 };
-use crate::types::HierarchyKind;
 use crate::version::BankVersion;
 
 mod action;
@@ -14,8 +12,10 @@ mod field;
 mod versioned;
 
 pub(crate) use action::{decode_dialogue_fields, decode_event_action_fields};
+pub(crate) use field::FieldOutput;
 use field::{FieldReader, indexed};
 pub use field::{HierarchyField, HierarchyFieldIndex, HierarchyFieldValue, HierarchyFields};
+pub(crate) use versioned::decode_fields;
 
 fn parse_common_property_value(
     reader: &mut FieldReader<'_>,
@@ -172,15 +172,4 @@ pub(crate) fn parse_association_paths(
         reader.u16(format!("{item}.probability"))?;
     }
     Ok(())
-}
-
-pub(crate) fn decode_fields(
-    kind: HierarchyKind,
-    bytes: &[u8],
-    offset: usize,
-    version: BankVersion,
-    validation: ValidationMode,
-    limits: DecodeLimits,
-) -> Result<HierarchyFields> {
-    versioned::decode_fields(kind, bytes, offset, version, validation, limits)
 }

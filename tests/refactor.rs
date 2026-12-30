@@ -94,6 +94,11 @@ fn twinning_compatible_mode_is_stricter_than_lossless_strict_mode() {
     assert!(from_bytes_with_options(&bytes, DecodeOptions::twinning_compatible()).is_err());
     assert!(bank.validate().is_ok());
     assert!(bank.validate_twinning_compatibility().is_err());
+    assert!(bank.validation_report().unwrap().twinning.is_err());
+    let mut valid = bank_with_media();
+    assert!(valid.validation_report().unwrap().twinning.is_ok());
+    valid.chunks.pop();
+    assert!(valid.validation_report().is_err());
 }
 
 #[test]

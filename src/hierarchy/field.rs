@@ -7,7 +7,7 @@ use byteorder::{ByteOrder, LittleEndian, WriteBytesExt};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{BnkError, Result};
-use crate::limits::{DecodeLimits, ValidationMode};
+use crate::limits::{DecodeLimits, DecodeOptions, ValidationMode};
 use crate::semantics::{
     CommonPropertyDescriptor, CommonPropertyValue, CommonPropertyValueKind, EnumerationKind,
     HierarchyFieldSemantic, PackedLayout, common_property_descriptor,
@@ -67,10 +67,15 @@ impl HierarchyFields {
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let mut output = Vec::new();
-        for field in &self.fields {
-            field.value.write_to(&mut output)?;
-        }
+        self.write_to(&mut output)?;
         Ok(output)
+    }
+
+    pub(crate) fn write_to(&self, output: &mut Vec<u8>) -> Result<()> {
+        for field in &self.fields {
+            field.value.write_to(output)?;
+        }
+        Ok(())
     }
 
     /// Validate Twinning-defined fixed constants and reserved packed bits
@@ -554,7 +559,17 @@ impl HierarchyFieldValue {
     }
 }
 
+/// Use the same layout checks and budgets without retaining editable fields
+/// when checking an encoding or indexing a bank.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldOutput {
+    Edit,
+    Check,
+}
+
 pub(crate) struct FieldReader<'a> {
+    output: FieldOutput,
+    field_count: usize,
     bytes: &'a [u8],
     position: usize,
     base_offset: usize,
@@ -568,16 +583,18 @@ impl<'a> FieldReader<'a> {
     pub(crate) fn new(
         bytes: &'a [u8],
         base_offset: usize,
-        validation: ValidationMode,
-        limits: DecodeLimits,
+        options: DecodeOptions,
+        output: FieldOutput,
     ) -> Self {
         Self {
             bytes,
             position: 0,
             base_offset,
             fields: Vec::new(),
-            validation,
-            limits,
+            output,
+            field_count: 0,
+            validation: options.validation,
+            limits: options.limits,
             path_bytes: 0,
         }
     }
@@ -626,10 +643,10 @@ impl<'a> FieldReader<'a> {
         value: HierarchyFieldValue,
         semantic: Option<HierarchyFieldSemantic>,
     ) -> Result<()> {
-        if self.fields.len() >= self.limits.max_hierarchy_fields {
+        if self.field_count >= self.limits.max_hierarchy_fields {
             return Err(BnkError::LimitExceeded {
                 resource: "HIRC fields",
-                requested: self.fields.len() as u64 + 1,
+                requested: self.field_count as u64 + 1,
                 limit: self.limits.max_hierarchy_fields as u64,
             });
         }
@@ -648,11 +665,14 @@ impl<'a> FieldReader<'a> {
             });
         }
         self.path_bytes = requested_path_bytes;
-        self.fields.push(HierarchyField {
-            path,
-            value,
-            semantic,
-        });
+        self.field_count += 1;
+        if self.output == FieldOutput::Edit {
+            self.fields.push(HierarchyField {
+                path,
+                value,
+                semantic,
+            });
+        }
         Ok(())
     }
 
@@ -918,11 +938,14 @@ impl<'a> FieldReader<'a> {
         Ok(value)
     }
 
-    pub(crate) fn bytes(&mut self, path: impl Into<String>, length: usize) -> Result<Vec<u8>> {
-        let path = path.into();
-        let value = self.take(length, "HIRC bytes")?.to_vec();
-        self.push(path, HierarchyFieldValue::Bytes(value.clone()))?;
-        Ok(value)
+    pub(crate) fn bytes(&mut self, path: impl Into<String>, length: usize) -> Result<()> {
+        let bytes = self.take(length, "HIRC bytes")?;
+        let value = if self.output == FieldOutput::Edit {
+            bytes.to_vec()
+        } else {
+            Vec::new()
+        };
+        self.push(path, HierarchyFieldValue::Bytes(value))
     }
 
     pub(crate) fn finish(self) -> Result<HierarchyFields> {

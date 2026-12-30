@@ -1,7 +1,7 @@
 //! Shared top-level container invariants.
 
 use crate::error::{BnkError, Result};
-use crate::types::ChunkId;
+use crate::types::{BankChunk, ChunkId};
 use crate::version::BankVersion;
 
 pub(crate) fn validate_twinning_chunk_ids(
@@ -90,4 +90,18 @@ pub(crate) fn validate_twinning_chunk_ids(
         ));
     }
     Ok(())
+}
+
+pub(crate) fn validate_twinning_chunks(version: BankVersion, chunks: &[BankChunk]) -> Result<()> {
+    if let Some(BankChunk::Unknown(raw)) = chunks
+        .iter()
+        .find(|chunk| matches!(chunk, BankChunk::Unknown(_)))
+    {
+        return Err(BnkError::invalid(
+            "Twinning chunk sequence",
+            0,
+            format!("unknown chunk {:?} is not part of Twinning's model", raw.id),
+        ));
+    }
+    validate_twinning_chunk_ids(version, chunks.iter().map(BankChunk::id))
 }

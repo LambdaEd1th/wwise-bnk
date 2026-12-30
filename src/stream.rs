@@ -13,7 +13,8 @@ use byteorder::{ByteOrder, LittleEndian};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::binary::{parse_chunk, parse_header, validate_twinning_chunks};
+use crate::binary::{parse_chunk, parse_header};
+use crate::container::validate_twinning_chunks;
 use crate::error::{BnkError, Result};
 use crate::limits::{DecodeOptions, ValidationMode};
 use crate::media::{missing_data, validate_media_pairs};

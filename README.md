@@ -91,6 +91,10 @@ out-of-range media entries, invalid constants, and unsupported versions.
 `DecodeOptions::twinning_compatible()` additionally enforces Twinning's exact
 top-level chunk order. The default remains lossless and accepts unknown chunks.
 
+Call `bank.validation_report()?` to perform structural validation once.
+The returned `twinning` result describes any additional chunk-order or
+version constraints. The individual validation methods remain available.
+
 Disable serialization dependencies when only binary I/O is needed:
 
 ```toml
