@@ -160,6 +160,45 @@ The 16-byte alignment matches Twinning's SoundBank encoder. Replacing media
 rebuilds only the selected DIDX/DATA pair; unknown chunks, HIRC objects, and
 the remaining media stay in their original order.
 
+## Linked audio and prefetch safety
+
+Use `MediaInfo::inspect` on an exact DIDX slice to classify WEM, Wwise
+MIDI, ADM3, FX, empty and unknown entries. Inspection uses the container
+reader from wem-audio with codec features disabled. WEM metadata includes
+the codec, channels, sample rate, declared duration, first valid sample
+loop and available bytes. A short stream may be a prefetch or a truncated
+file. A matching filename alone cannot establish which.
+
+```rust
+use bnk_archive::{SoundBank, media::{BankLinks, MediaCatalog, matches_external_wem}};
+
+fn check(bank: &SoundBank, id: u32, path: &str, external: &[u8]) -> bnk_archive::Result<bool> {
+    let mut catalog = MediaCatalog::default();
+    catalog.add_bank(0, &BankLinks::new(bank));
+    catalog.add_external(1, path);
+    for (_, item) in catalog.media(id) {
+        let prefix = bank.media_at(item.location)?.data;
+        if catalog.external(id) == [1] && matches_external_wem(prefix, external) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+```
+
+Add banks from one project to the same catalog with distinct keys. Use
+`SoundBankReader::read_links()` to skip DATA in unopened banks. The
+catalog keeps every occurrence and direct Sound and MusicTrack reference.
+For purely streamed sources, require an unambiguous ID and check the codec
+against the source plug-in. Rebuild after edits.
+
+`replace_embedded_media` refuses to overwrite prefetch entries or replace
+a WEM with an incomplete file. Extracting a fragment always preserves the
+original bytes. No operation automatically edits an external file.
+
+For an optional local corpus check, set `BNK_PVZ2_12_7_1` to the unpacked
+resource directory and run `cargo test --test media_corpus`.
+
 ## License
 
 AGPL-3.0-or-later. See [LICENSE](LICENSE).

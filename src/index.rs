@@ -114,7 +114,25 @@ impl SoundBankIndex {
         let Some(location) = self.embedded_media_locations(id).first() else {
             return Ok(None);
         };
-        let BankChunk::MediaIndex(entries) = bank
+        let media = bank.media_at(*location)?;
+        if media.id != id {
+            return Err(BnkError::invalid("media index", 0, "stale media index"));
+        }
+        Ok(Some(media))
+    }
+}
+
+impl SoundBank {
+    /// Resolve one exact occurrence, including banks with duplicate IDs.
+    pub fn media_at(&self, location: EmbeddedMediaLocation) -> Result<EmbeddedMedia<'_>> {
+        if location.index_chunk.checked_add(1) != Some(location.data_chunk) {
+            return Err(BnkError::invalid(
+                "embedded media location",
+                0,
+                "DIDX and DATA must be adjacent",
+            ));
+        }
+        let BankChunk::MediaIndex(entries) = self
             .chunks
             .get(location.index_chunk)
             .ok_or_else(|| BnkError::invalid("media index", 0, "indexed DIDX chunk is missing"))?
@@ -133,7 +151,7 @@ impl SoundBankIndex {
             )
         })?;
         let BankChunk::MediaData(data) =
-            bank.chunks
+            self.chunks
                 .get(location.data_chunk)
                 .ok_or(BnkError::MissingChunk {
                     chunk: ChunkId::DATA.0,
@@ -147,10 +165,10 @@ impl SoundBankIndex {
             ));
         };
         if entry.id == 0 && entry.offset == 1 && entry.size == 0 {
-            return Ok(Some(EmbeddedMedia {
+            return Ok(EmbeddedMedia {
                 id: entry.id,
                 data: &[],
-            }));
+            });
         }
         let begin = entry.offset as usize;
         let end = begin
@@ -164,14 +182,12 @@ impl SoundBankIndex {
             size: entry.size,
             data_len: data.len(),
         })?;
-        Ok(Some(EmbeddedMedia {
+        Ok(EmbeddedMedia {
             id: entry.id,
             data: payload,
-        }))
+        })
     }
-}
 
-impl SoundBank {
     pub fn build_index(&self) -> SoundBankIndex {
         SoundBankIndex::new(self)
     }

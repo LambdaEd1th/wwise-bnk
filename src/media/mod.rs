@@ -1,5 +1,14 @@
 //! Owned and borrowed embedded-media helpers.
 
+mod catalog;
+mod inspect;
+mod links;
+
+pub use catalog::{MediaCatalog, external_media_id};
+pub use inspect::{MediaInfo, WemInfo, matches_external_wem};
+pub use links::{BankLinks, MediaEntry, SourceReference};
+pub use wem_audio::WemCodec;
+
 use crate::error::{BnkError, Result};
 use crate::index::EmbeddedMediaLocation;
 use crate::types::{
@@ -97,52 +106,52 @@ impl SoundBank {
     /// [`SoundBankIndex`](crate::SoundBankIndex). Other chunks and media keep
     /// their original order and contents. The rebuilt DATA payload follows
     /// Twinning's default 16-byte alignment when `alignment` is `16`.
+    ///
+    /// Refuses to overwrite a prefetch or substitute a partial WEM. Full
+    /// synchronized bank/stream rebuilds can use the lower-level media API.
     pub fn replace_embedded_media(
         &mut self,
         location: EmbeddedMediaLocation,
         replacement: Vec<u8>,
         alignment: u32,
     ) -> Result<()> {
-        if location.data_chunk != location.index_chunk.saturating_add(1) {
+        let original = self.media_at(location)?;
+        let current = MediaInfo::inspect(original.data);
+        if current.is_prefetch()
+            || BankLinks::new(self).sources.iter().any(|source| {
+                source.media_id == original.id
+                    && source.source_type == crate::AudioSourceType::Prefetched
+                    && source
+                        .resource_size
+                        .is_none_or(|n| n as usize == original.data.len())
+            })
+        {
             return Err(BnkError::invalid(
-                "embedded media location",
+                "WEM replacement",
                 0,
-                "DIDX and DATA locations must be adjacent",
+                "a prefetch must stay synchronized with its external WEM",
+            ));
+        }
+        let incoming = MediaInfo::inspect(&replacement);
+        if incoming.is_prefetch()
+            || matches!(incoming, MediaInfo::InvalidWem)
+            || matches!(current, MediaInfo::Wem(_))
+                && !matches!(&incoming, MediaInfo::Wem(wem) if wem.is_complete())
+        {
+            return Err(BnkError::invalid(
+                "WEM replacement",
+                0,
+                "expected a complete WEM, not a partial or malformed stream",
             ));
         }
 
-        let BankChunk::MediaIndex(entries) = self
-            .chunks
-            .get(location.index_chunk)
-            .ok_or_else(|| BnkError::invalid("embedded media location", 0, "DIDX is missing"))?
-        else {
-            return Err(BnkError::invalid(
-                "embedded media location",
-                0,
-                "index_chunk does not point to DIDX",
-            ));
+        // media_at already validated the two chunks and exact occurrence.
+        let BankChunk::MediaIndex(entries) = &self.chunks[location.index_chunk] else {
+            unreachable!()
         };
-        let BankChunk::MediaData(data) =
-            self.chunks
-                .get(location.data_chunk)
-                .ok_or(BnkError::MissingChunk {
-                    chunk: ChunkId::DATA.0,
-                    context: "embedded media replacement",
-                })?
-        else {
-            return Err(BnkError::invalid(
-                "embedded media location",
-                0,
-                "data_chunk does not point to DATA",
-            ));
+        let BankChunk::MediaData(data) = &self.chunks[location.data_chunk] else {
+            unreachable!()
         };
-        if location.entry_index >= entries.len() {
-            return Err(BnkError::invalid(
-                "embedded media location",
-                0,
-                "DIDX entry is missing",
-            ));
-        }
 
         let mut replacement = Some(replacement);
         let mut media = Vec::with_capacity(entries.len());

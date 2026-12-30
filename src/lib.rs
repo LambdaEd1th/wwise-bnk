@@ -16,7 +16,7 @@ pub mod error;
 pub mod hierarchy;
 pub mod index;
 pub mod limits;
-mod media;
+pub mod media;
 pub mod semantics;
 pub mod stream;
 pub mod types;
