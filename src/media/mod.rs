@@ -2,8 +2,11 @@
 
 mod catalog;
 mod inspect;
+mod layout;
 mod links;
 mod pair;
+
+use layout::{PairWrite, build_media_pair};
 pub(crate) use pair::{missing_data, validate_media_pairs};
 
 pub use catalog::{MediaCatalog, external_media_id};
@@ -13,7 +16,7 @@ pub use wwise_wem::WemCodec;
 
 use crate::error::{BnkError, Result};
 use crate::index::EmbeddedMediaLocation;
-use crate::types::{BankChunk, MediaIndexEntry, OwnedEmbeddedMedia, SoundBank};
+use crate::types::{BankChunk, OwnedEmbeddedMedia, SoundBank};
 
 impl SoundBank {
     /// Replace or create the first DIDX/DATA pair.
@@ -49,7 +52,7 @@ impl SoundBank {
         Ok(())
     }
 
-    /// Replace one embedded WEM and rebuild only its containing DIDX/DATA
+    /// Replace one embedded WEM within its containing DIDX/DATA
     /// pair.
     ///
     /// This is the editor-friendly counterpart to [`Self::set_embedded_media`]:
@@ -97,90 +100,7 @@ impl SoundBank {
             ));
         }
 
-        // media_at already validated the two chunks and exact occurrence.
-        let BankChunk::MediaIndex(entries) = &self.chunks[location.index_chunk] else {
-            unreachable!()
-        };
-        let BankChunk::MediaData(data) = &self.chunks[location.data_chunk] else {
-            unreachable!()
-        };
-
-        let mut replacement = Some(replacement);
-        let mut media = Vec::with_capacity(entries.len());
-        for (entry_index, entry) in entries.iter().enumerate() {
-            let payload = if entry_index == location.entry_index {
-                replacement
-                    .take()
-                    .expect("validated media entry is visited exactly once")
-            } else if entry.id == 0 && entry.offset == 1 && entry.size == 0 {
-                Vec::new()
-            } else {
-                data[entry.data_range(data.len())?].to_vec()
-            };
-            media.push(OwnedEmbeddedMedia {
-                id: entry.id,
-                data: payload,
-            });
-        }
-
-        let (entries, data) = build_media_pair(media, alignment)?;
-        self.chunks[location.index_chunk] = BankChunk::MediaIndex(entries);
-        self.chunks[location.data_chunk] = BankChunk::MediaData(data);
+        PairWrite::prepare(self, location, replacement, alignment)?.apply(self, location);
         Ok(())
     }
-}
-
-fn build_media_pair(
-    media: impl IntoIterator<Item = OwnedEmbeddedMedia>,
-    alignment: u32,
-) -> Result<(Vec<MediaIndexEntry>, Vec<u8>)> {
-    if alignment == 0 || !alignment.is_power_of_two() {
-        return Err(BnkError::invalid(
-            "media alignment",
-            0,
-            format!("expected a non-zero power of two, found {alignment}"),
-        ));
-    }
-    let media: Vec<_> = media.into_iter().collect();
-    let mut entries = Vec::with_capacity(media.len());
-    let mut data = Vec::new();
-    for item in media {
-        if item.id == 0 {
-            if !item.data.is_empty() {
-                return Err(BnkError::invalid(
-                    "media identifier zero",
-                    0,
-                    "the reserved media entry must have an empty payload",
-                ));
-            }
-            entries.push(MediaIndexEntry {
-                id: 0,
-                offset: 1,
-                size: 0,
-            });
-            continue;
-        }
-
-        let remainder = data.len() % alignment as usize;
-        if remainder != 0 {
-            data.resize(data.len() + alignment as usize - remainder, 0);
-        }
-        let offset = u32::try_from(data.len()).map_err(|_| BnkError::LimitExceeded {
-            resource: "DATA offset",
-            requested: data.len() as u64,
-            limit: u32::MAX as u64,
-        })?;
-        let size = u32::try_from(item.data.len()).map_err(|_| BnkError::LimitExceeded {
-            resource: "media bytes",
-            requested: item.data.len() as u64,
-            limit: u32::MAX as u64,
-        })?;
-        data.extend_from_slice(&item.data);
-        entries.push(MediaIndexEntry {
-            id: item.id,
-            offset,
-            size,
-        });
-    }
-    Ok((entries, data))
 }

@@ -149,3 +149,82 @@ fn reserved_media_entry_cannot_be_replaced_with_payload() {
         .is_err()
     );
 }
+
+#[test]
+fn equal_size_edits_preserve_the_data_buffer_padding_and_trailing_bytes() {
+    use wwise_bnk::MediaIndexEntry;
+    let mut raw = vec![0xad; 52];
+    raw[0..3].copy_from_slice(&[1, 2, 3]);
+    let mut bank = SoundBank {
+        header: BankHeader {
+            version: BankVersion::V140,
+            id: 1,
+            language: 0,
+            header_expand: vec![],
+        },
+        chunks: vec![
+            BankChunk::MediaIndex(vec![
+                MediaIndexEntry {
+                    id: 1,
+                    offset: 0,
+                    size: 3,
+                },
+                MediaIndexEntry {
+                    id: 2,
+                    offset: 32,
+                    size: 4,
+                },
+            ]),
+            BankChunk::MediaData(raw.clone()),
+        ],
+    };
+    let loc = bank.build_index().embedded_media_locations(1)[0];
+    let ptr = bank.media_at(loc).unwrap().data.as_ptr();
+    bank.replace_embedded_media(loc, vec![4, 5, 6], 16).unwrap();
+    raw[0..3].copy_from_slice(&[4, 5, 6]);
+    assert_eq!(bank.media_at(loc).unwrap().data.as_ptr(), ptr);
+    assert_eq!(bank.chunks[1], BankChunk::MediaData(raw));
+}
+
+#[test]
+fn aliased_entries_are_separated_and_bad_alignment_is_atomic() {
+    use wwise_bnk::MediaIndexEntry;
+    let mut bank = SoundBank {
+        header: BankHeader {
+            version: BankVersion::V140,
+            id: 1,
+            language: 0,
+            header_expand: vec![],
+        },
+        chunks: vec![
+            BankChunk::MediaIndex(vec![
+                MediaIndexEntry {
+                    id: 1,
+                    offset: 0,
+                    size: 3,
+                },
+                MediaIndexEntry {
+                    id: 2,
+                    offset: 0,
+                    size: 4,
+                },
+                MediaIndexEntry {
+                    id: 0,
+                    offset: 1,
+                    size: 0,
+                },
+            ]),
+            BankChunk::MediaData(vec![1, 2, 3, 4]),
+        ],
+    };
+    let loc = bank.build_index().embedded_media_locations(1)[0];
+    let original = bank.clone();
+    assert!(bank.replace_embedded_media(loc, vec![4, 5, 6], 3).is_err());
+    assert_eq!(bank, original);
+    bank.replace_embedded_media(loc, vec![4, 5, 6], 16).unwrap();
+    let entries = bank.embedded_media().unwrap();
+    assert_eq!(entries[0].data, [4, 5, 6]);
+    assert_eq!(entries[1].data, [1, 2, 3, 4]);
+    assert!(entries[2].data.is_empty());
+    bank.validate().unwrap();
+}
