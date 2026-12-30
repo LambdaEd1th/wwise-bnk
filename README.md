@@ -202,8 +202,12 @@ fn check(bank: &SoundBank, id: u32, path: &str, external: &[u8]) -> wwise_bnk::R
 ```
 
 Add banks from one project to the same catalog with distinct keys. Use
-`SoundBankReader::read_links()` to skip DATA in unopened banks. The
-catalog keeps every occurrence and direct Sound and MusicTrack reference.
+`SoundBankReader::scan_links()` for unopened banks. It reads the DIDX
+tables and HIRC source prefixes, skips DATA and unrelated settings, and
+returns candidate locations. Use `read_links()` when full HIRC validation
+is required. Recheck candidate locations against the opened document.
+The catalog retains every occurrence and direct Sound and MusicTrack
+reference, including source offsets through Wwise 112.
 For purely streamed sources, require an unambiguous ID and check the codec
 against the source plug-in. Rebuild after edits.
 

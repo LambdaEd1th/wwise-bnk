@@ -37,7 +37,7 @@ pub struct SoundBankReader<R> {
     source: R,
     header: BankHeader,
     chunks: Vec<ChunkLocation>,
-    options: DecodeOptions,
+    pub(crate) options: DecodeOptions,
     indexes: HashMap<usize, media::CachedIndex>,
 }
 
@@ -143,15 +143,20 @@ impl<R: Read + Seek> SoundBankReader<R> {
                 format!("index {index} is outside {} chunks", self.chunks.len()),
             )
         })?;
-        let mut bytes = vec![0_u8; location.size as usize];
-        read_exact_at(&mut self.source, location.data_offset, &mut bytes)?;
+        let bytes = self.read_payload(location)?;
         parse_chunk(
             location.id,
-            &bytes,
+            std::borrow::Cow::Owned(bytes),
             location.data_offset as usize,
             self.header.version,
             self.options,
         )
+    }
+
+    pub(crate) fn read_payload(&mut self, location: ChunkLocation) -> Result<Vec<u8>> {
+        let mut bytes = vec![0; location.size as usize];
+        read_exact_at(&mut self.source, location.data_offset, &mut bytes)?;
+        Ok(bytes)
     }
 
     /// Load every chunk into the existing owned [`SoundBank`] model.

@@ -99,6 +99,7 @@ fn grow_and_shrink_keep_sound_and_track_lengths_and_legacy_offsets_synchronized(
             let links = BankLinks::new(&bank);
             let mut reader = SoundBankReader::new(std::io::Cursor::new(&encoded)).unwrap();
             assert_eq!(reader.read_links().unwrap(), links);
+            assert_eq!(reader.scan_links().unwrap(), links);
             assert_eq!(links.sources.len(), 4);
             for (i, source) in links.sources.iter().enumerate() {
                 let entry = links.media[i % 2].entry;
@@ -112,4 +113,45 @@ fn grow_and_shrink_keep_sound_and_track_lengths_and_legacy_offsets_synchronized(
         }
         assert_eq!(to_bytes(&bank).unwrap(), original);
     }
+}
+
+#[test]
+fn source_scans_keep_chunk_rollback_and_do_not_claim_full_validation() {
+    use std::io::Cursor;
+    use wwise_bnk::{ChunkId, DecodeOptions, RawChunk};
+    let mut bank = fixture(BankVersion::V140);
+    let expected = BankLinks::new(&bank);
+    let encoded = to_bytes(&bank).unwrap();
+    let reader = SoundBankReader::new(Cursor::new(&encoded)).unwrap();
+    let hirc = reader.chunk_locations()[2];
+    let start = hirc.data_offset as usize;
+    let mut raw = encoded[start..start + hirc.size as usize].to_vec();
+    // Drop a byte from the final object while keeping the chunk framing valid.
+    raw.pop();
+    bank.chunks[2] = BankChunk::Unknown(RawChunk {
+        id: ChunkId::HIRC,
+        data: raw,
+    });
+    let malformed = to_bytes(&bank).unwrap();
+    assert!(
+        SoundBankReader::new(Cursor::new(&malformed))
+            .unwrap()
+            .scan_links()
+            .is_err()
+    );
+    let mut reader =
+        SoundBankReader::with_options(Cursor::new(&malformed), DecodeOptions::permissive())
+            .unwrap();
+    let links = reader.scan_links().unwrap();
+    assert_eq!(links.media, expected.media);
+    assert!(links.sources.is_empty());
+    assert_eq!(reader.read_links().unwrap(), links);
+
+    // The preview does not materialize editable fields, but a full decode
+    // must still enforce the requested field budget.
+    let mut options = DecodeOptions::default();
+    options.limits.max_hierarchy_fields = 0;
+    let mut reader = SoundBankReader::with_options(Cursor::new(encoded), options).unwrap();
+    assert_eq!(reader.scan_links().unwrap(), expected);
+    assert!(reader.read_links().is_err());
 }

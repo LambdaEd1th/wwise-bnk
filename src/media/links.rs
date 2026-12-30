@@ -2,9 +2,9 @@
 use std::io::{Read, Seek};
 
 use crate::{
-    AudioSourceType, BankChunk, BankVersion, ChunkId, EmbeddedMediaLocation, HierarchyBody,
-    HierarchyFieldValue, HierarchyFields, HierarchyKind, HierarchyObject, HierarchyObjectLocation,
-    MediaIndexEntry, Result, SoundBank, SoundBankReader,
+    AudioSourceSetting, AudioSourceType, BankChunk, BankVersion, ChunkId, EmbeddedMediaLocation,
+    HierarchyBody, HierarchyFieldValue, HierarchyFields, HierarchyKind, HierarchyObject,
+    HierarchyObjectLocation, MediaIndexEntry, Result, SoundBank, SoundBankReader,
 };
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -102,6 +102,30 @@ impl BankLinks {
         }
     }
 
+    fn add_source(
+        &mut self,
+        object: HierarchyObjectLocation,
+        object_id: u32,
+        kind: HierarchyKind,
+        s: FileSource,
+    ) {
+        // Generator plug-ins use a source ID but do not refer to a file.
+        if s.id == 0 || s.plugin & 0xf != 1 {
+            return;
+        }
+        self.sources.push(SourceReference {
+            object,
+            object_id,
+            kind,
+            source_index: s.index,
+            media_id: s.id,
+            plugin: s.plugin,
+            source_type: s.mode,
+            resource_offset: s.offset,
+            resource_size: s.size,
+        });
+    }
+
     fn add_sources(
         &mut self,
         chunk_index: usize,
@@ -109,48 +133,14 @@ impl BankLinks {
         version: BankVersion,
     ) {
         for (object_index, object) in objects.iter().enumerate() {
-            let mut add = |source_index,
-                           media_id,
-                           plugin: u32,
-                           source_type,
-                           resource_offset,
-                           resource_size| {
-                // Generator plug-ins use a source ID but do not refer to a file.
-                if media_id == 0 || plugin & 0xf != 1 {
-                    return;
-                }
-                self.sources.push(SourceReference {
-                    object: HierarchyObjectLocation {
-                        chunk_index,
-                        object_index,
-                    },
-                    object_id: object.id,
-                    kind: object.kind,
-                    source_index,
-                    media_id,
-                    plugin,
-                    source_type,
-                    resource_offset,
-                    resource_size,
-                });
+            let location = HierarchyObjectLocation {
+                chunk_index,
+                object_index,
             };
+            let mut add = |source| self.add_source(location, object.id, object.kind, source);
             match &object.body {
-                HierarchyBody::Sound(sound) => {
-                    let s = &sound.source;
-                    add(
-                        0,
-                        s.resource,
-                        s.plugin,
-                        s.source_type,
-                        s.resource_offset,
-                        s.resource_size,
-                    );
-                }
-                HierarchyBody::MusicTrack(fields) => {
-                    for s in track_sources(fields, version) {
-                        add(s.index, s.id, s.plugin, s.mode, s.offset, s.size);
-                    }
-                }
+                HierarchyBody::Sound(sound) => add(FileSource::new(0, &sound.source)),
+                HierarchyBody::MusicTrack(fields) => track_sources(fields, version).for_each(add),
                 _ => {}
             }
         }
@@ -167,7 +157,7 @@ impl BankLinks {
     }
 }
 
-struct TrackSource {
+struct FileSource {
     index: usize,
     id: u32,
     plugin: u32,
@@ -176,12 +166,25 @@ struct TrackSource {
     size: Option<u32>,
 }
 
+impl FileSource {
+    fn new(index: usize, source: &AudioSourceSetting) -> Self {
+        Self {
+            index,
+            id: source.resource,
+            plugin: source.plugin,
+            mode: source.source_type,
+            offset: source.resource_offset,
+            size: source.resource_size,
+        }
+    }
+}
+
 /// Visit each source record once. Clips and plug-in settings also carry IDs,
 /// so only consider fields belonging to the same explicit source record.
 fn track_sources(
     fields: &HierarchyFields,
     version: BankVersion,
-) -> impl Iterator<Item = TrackSource> + '_ {
+) -> impl Iterator<Item = FileSource> + '_ {
     fn record(path: &str) -> Option<(&str, &str)> {
         path.strip_prefix("sources.items[")?.split_once("].")
     }
@@ -204,7 +207,7 @@ fn track_sources(
                     _ => {}
                 }
             }
-            Some(TrackSource {
+            Some(FileSource {
                 index,
                 id: id?,
                 plugin: plugin?,
@@ -216,12 +219,25 @@ fn track_sources(
 }
 
 impl<R: Read + Seek> SoundBankReader<R> {
-    /// Index a bank inside another archive, skipping all DATA chunks and
-    /// discarding each decoded HIRC immediately after collecting its sources.
+    /// Build links with full HIRC validation, without loading DATA.
     pub fn read_links(&mut self) -> Result<BankLinks> {
+        self.collect_links(false)
+    }
+
+    /// Preview candidates for unopened banks using HIRC framing and the
+    /// Sound and MusicTrack source prefixes only. This skips unrelated object
+    /// fields and cannot validate an entire bank. Recheck against the fully
+    /// opened document before editing it.
+    pub fn scan_links(&mut self) -> Result<BankLinks> {
+        self.collect_links(true)
+    }
+
+    fn collect_links(&mut self, source_only: bool) -> Result<BankLinks> {
         let mut links = BankLinks::default();
+        let version = self.header().version;
         for index in 0..self.chunk_locations().len() {
-            match self.chunk_locations()[index].id {
+            let chunk = self.chunk_locations()[index];
+            match chunk.id {
                 ChunkId::DIDX => {
                     if let Some(data) = self.chunk_locations().get(index + 1).copied()
                         && data.id == ChunkId::DATA
@@ -229,9 +245,34 @@ impl<R: Read + Seek> SoundBankReader<R> {
                         links.add_entries(index, self.linked_index(index)?, data.size as usize);
                     }
                 }
+                ChunkId::HIRC if !version.is_supported() => {}
+                ChunkId::HIRC if source_only => {
+                    let bytes = self.read_payload(chunk)?;
+                    let start = links.sources.len();
+                    let result = crate::binary::scan_sources(
+                        &bytes,
+                        chunk.data_offset as usize,
+                        version,
+                        self.options,
+                        |object_index, id, kind, i, source| {
+                            let location = HierarchyObjectLocation {
+                                chunk_index: index,
+                                object_index,
+                            };
+                            links.add_source(location, id, kind, FileSource::new(i, &source));
+                        },
+                    );
+                    if let Err(error) = result {
+                        if !self.options.validation.is_permissive() {
+                            return Err(error);
+                        }
+                        // A failed prefix must not leave phantom partial links.
+                        links.sources.truncate(start);
+                    }
+                }
                 ChunkId::HIRC => {
                     if let BankChunk::Hierarchy(objects) = self.read_chunk(index)? {
-                        links.add_sources(index, &objects, self.header().version);
+                        links.add_sources(index, &objects, version);
                     }
                 }
                 _ => {}

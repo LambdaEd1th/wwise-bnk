@@ -33,6 +33,15 @@ fn pvz2_media_and_remote_references_agree() {
                 .unwrap(),
             links
         );
+        assert_eq!(
+            SoundBankReader::new(Cursor::new(&bytes))
+                .unwrap()
+                .scan_links()
+                .unwrap(),
+            links,
+            "source scan {}",
+            path.display()
+        );
         assert!(to_bytes(&bank).unwrap() == bytes);
         catalog.add_bank(key, &links);
         counts[1] += 1;

@@ -1,6 +1,8 @@
 //! Shared audio-node, positioning, bus, attenuation, and plug-in layouts.
 
+use crate::AudioSourceType;
 use crate::error::Result;
+use crate::hierarchy::SourceLayout;
 use crate::hierarchy::{FieldReader, parse_common_properties, parse_graph_points};
 use crate::semantics::{CommonPropertyDomain, EnumerationKind, PackedLayout};
 use crate::version::BankVersion;
@@ -677,7 +679,7 @@ pub(super) fn parse_audio_source(
     version: BankVersion,
 ) -> Result<()> {
     let plugin = reader.id(format!("{prefix}.plugin_id"))?;
-    let source_type = if version.before(112) {
+    let source_type = if SourceLayout::wide_mode(version) {
         reader.enum_u32(
             format!("{prefix}.source_type"),
             EnumerationKind::AudioSourceType,
@@ -691,31 +693,19 @@ pub(super) fn parse_audio_source(
         )? as u32
     };
     reader.id(format!("{prefix}.resource_id"))?;
-    if version.before(113) {
+    let mode = AudioSourceType::from_raw(version, source_type);
+    let layout = SourceLayout::new(version, plugin, mode);
+    if layout.legacy_id {
         reader.id(format!("{prefix}.source_id"))?;
-        let streamed = if version.before(112) {
-            source_type == 1
-        } else {
-            source_type == 2
-        };
-        if !streamed {
-            reader.u32(format!("{prefix}.resource_offset"))?;
-        }
-        if version.at_least(112) || !streamed {
-            reader.u32(format!("{prefix}.resource_size"))?;
-        }
-    } else {
+    }
+    if layout.offset {
+        reader.u32(format!("{prefix}.resource_offset"))?;
+    }
+    if layout.size {
         reader.u32(format!("{prefix}.resource_size"))?;
     }
-    reader.packed_u8(
-        format!("{prefix}.flags"),
-        if version.before(112) {
-            PackedLayout::Boolean
-        } else {
-            PackedLayout::Source
-        },
-    )?;
-    if plugin & 0xffff >= 2 {
+    reader.packed_u8(format!("{prefix}.flags"), layout.flags)?;
+    if layout.plugin_reserved {
         reader.constant_u32(format!("{prefix}.plugin_reserved"), 0)?;
     }
     Ok(())

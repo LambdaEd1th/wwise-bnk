@@ -9,12 +9,16 @@ use crate::version::BankVersion;
 
 mod action;
 mod field;
+mod reader;
+mod source;
 mod versioned;
 
 pub(crate) use action::{decode_dialogue_fields, decode_event_action_fields};
-pub(crate) use field::FieldOutput;
-use field::{FieldReader, indexed};
+use field::indexed;
 pub use field::{HierarchyField, HierarchyFieldIndex, HierarchyFieldValue, HierarchyFields};
+pub(crate) use reader::FieldOutput;
+use reader::FieldReader;
+pub(crate) use source::SourceLayout;
 pub(crate) use versioned::decode_fields;
 
 fn parse_common_property_value(

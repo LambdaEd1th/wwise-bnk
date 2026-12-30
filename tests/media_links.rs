@@ -135,6 +135,7 @@ fn multiple_pairs_and_banks_keep_their_own_locations() {
     let raw = to_bytes(&b).unwrap();
     let mut reader = SoundBankReader::new(Cursor::new(raw)).unwrap();
     assert_eq!(links, reader.read_links().unwrap());
+    assert_eq!(links, reader.scan_links().unwrap());
     let mut catalog = MediaCatalog::default();
     catalog.add_bank(7, &links);
     catalog.add_bank(8, &links);
