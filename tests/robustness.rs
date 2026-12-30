@@ -1,4 +1,4 @@
-use bnk_archive::{DecodeLimits, DecodeOptions, ValidationMode, from_bytes_with_options, to_bytes};
+use wwise_bnk::{DecodeLimits, DecodeOptions, ValidationMode, from_bytes_with_options, to_bytes};
 
 #[test]
 fn bounded_randomized_inputs_never_panic_or_escape_limits() {

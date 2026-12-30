@@ -1,4 +1,4 @@
-use bnk_archive::{
+use wwise_bnk::{
     BankChunk, BankHeader, BankVersion, EmbeddedMediaLocation, OwnedEmbeddedMedia, RawChunk,
     SoundBank, from_bytes, to_bytes,
 };
@@ -72,7 +72,7 @@ fn one_located_media_can_be_replaced_without_touching_other_pairs_or_chunks() {
             first_pair[0].clone(),
             first_pair[1].clone(),
             BankChunk::Unknown(RawChunk {
-                id: bnk_archive::ChunkId(*b"TEST"),
+                id: wwise_bnk::ChunkId(*b"TEST"),
                 data: vec![9, 8, 7],
             }),
             first_pair[0].clone(),

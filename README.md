@@ -1,6 +1,6 @@
-# bnk-archive
+# wwise-bnk
 
-`bnk-archive` is a pure Rust, version-aware reader and writer for Audiokinetic
+`wwise-bnk` is a pure Rust, version-aware reader and writer for Audiokinetic
 Wwise `.bnk` sound banks.
 
 The crate keeps chunk order and unknown data losslessly, decodes embedded WEM
@@ -12,7 +12,7 @@ Twinning across the supported Wwise generations.
 
 ```toml
 [dependencies]
-bnk-archive = { git = "https://github.com/LambdaEd1th/bnk-archive" }
+wwise-bnk = { git = "https://github.com/LambdaEd1th/wwise-bnk" }
 ```
 
 ## Coverage
@@ -52,7 +52,7 @@ must not be guessed by the archive layer.
 ## Editing hierarchy fields
 
 ```rust
-use bnk_archive::{BankChunk, HierarchyBody, HierarchyFieldValue, from_bytes, to_bytes};
+use wwise_bnk::{BankChunk, HierarchyBody, HierarchyFieldValue, from_bytes, to_bytes};
 
 let mut bank = from_bytes(&std::fs::read("Music.bnk")?)?;
 for object in bank.chunks.iter_mut().filter_map(|chunk| match chunk {
@@ -75,7 +75,7 @@ std::fs::write("Music-edited.bnk", to_bytes(&bank)?)?;
 ## Reading and writing
 
 ```rust
-use bnk_archive::{from_bytes, to_bytes};
+use wwise_bnk::{from_bytes, to_bytes};
 
 let bytes = std::fs::read("Init.bnk")?;
 let bank = from_bytes(&bytes)?;
@@ -95,8 +95,8 @@ Disable serialization dependencies when only binary I/O is needed:
 
 ```toml
 [dependencies]
-bnk-archive = {
-    git = "https://github.com/LambdaEd1th/bnk-archive",
+wwise-bnk = {
+    git = "https://github.com/LambdaEd1th/wwise-bnk",
     default-features = false,
 }
 ```
@@ -108,7 +108,7 @@ chunks or extract one WEM without loading the complete DATA chunk:
 
 ```rust
 use std::fs::File;
-use bnk_archive::SoundBankReader;
+use wwise_bnk::SoundBankReader;
 
 let mut bank = SoundBankReader::new(File::open("Music.bnk")?)?;
 let mut wem = File::create("123.wem")?;
@@ -120,7 +120,7 @@ bank.copy_embedded_media(123, &mut wem)?;
 ## Embedded WEM media
 
 ```rust
-use bnk_archive::from_bytes;
+use wwise_bnk::from_bytes;
 
 let bytes = std::fs::read("Music.bnk")?;
 let bank = from_bytes(&bytes)?;
@@ -139,7 +139,7 @@ are duplicated or a bank contains multiple DIDX/DATA pairs—without changing
 other chunks:
 
 ```rust
-use bnk_archive::{EmbeddedMediaLocation, from_bytes, to_bytes};
+use wwise_bnk::{EmbeddedMediaLocation, from_bytes, to_bytes};
 
 let mut bank = from_bytes(&std::fs::read("Music.bnk")?)?;
 bank.replace_embedded_media(
@@ -170,9 +170,9 @@ loop and available bytes. A short stream may be a prefetch or a truncated
 file. A matching filename alone cannot establish which.
 
 ```rust
-use bnk_archive::{SoundBank, media::{BankLinks, MediaCatalog, matches_external_wem}};
+use wwise_bnk::{SoundBank, media::{BankLinks, MediaCatalog, matches_external_wem}};
 
-fn check(bank: &SoundBank, id: u32, path: &str, external: &[u8]) -> bnk_archive::Result<bool> {
+fn check(bank: &SoundBank, id: u32, path: &str, external: &[u8]) -> wwise_bnk::Result<bool> {
     let mut catalog = MediaCatalog::default();
     catalog.add_bank(0, &BankLinks::new(bank));
     catalog.add_external(1, path);

@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use bnk_archive::{
+use wwise_bnk::{
     AudioSourceType, SoundBankReader, from_bytes,
     media::{BankLinks, MediaCatalog, MediaInfo, WemInfo, matches_external_wem},
     to_bytes,

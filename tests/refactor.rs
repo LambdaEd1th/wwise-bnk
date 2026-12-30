@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use bnk_archive::{
+use wwise_bnk::{
     BankChunk, BankHeader, BankVersion, ChunkId, DecodeLimits, DecodeOptions, HierarchyBody,
     HierarchyKind, OwnedEmbeddedMedia, RawChunk, SoundBank, SoundBankReader, ValidationMode,
     from_bytes_with_options, to_bytes, to_writer,
@@ -60,7 +60,7 @@ fn streaming_writer_and_lazy_reader_preserve_the_owned_model() {
 fn rebuildable_indexes_resolve_chunks_hierarchy_and_media() {
     let mut bank = bank_with_media();
     bank.chunks
-        .push(BankChunk::Hierarchy(vec![bnk_archive::HierarchyObject {
+        .push(BankChunk::Hierarchy(vec![wwise_bnk::HierarchyObject {
             kind: HierarchyKind::Unknown,
             type_code: 255,
             id: 42,
@@ -90,7 +90,7 @@ fn twinning_compatible_mode_is_stricter_than_lossless_strict_mode() {
         })],
     };
     let bytes = to_bytes(&bank).unwrap();
-    assert!(bnk_archive::from_bytes(&bytes).is_ok());
+    assert!(wwise_bnk::from_bytes(&bytes).is_ok());
     assert!(from_bytes_with_options(&bytes, DecodeOptions::twinning_compatible()).is_err());
     assert!(bank.validate().is_ok());
     assert!(bank.validate_twinning_compatibility().is_err());

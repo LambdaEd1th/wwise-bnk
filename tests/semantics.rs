@@ -1,4 +1,4 @@
-use bnk_archive::{
+use wwise_bnk::{
     BankVersion, CommonPropertyDefault, CommonPropertyDomain, CommonPropertyValue, Curve,
     CurveInterpolation, EnumerationKind, HierarchyField, HierarchyFieldSemantic,
     HierarchyFieldValue, HierarchyFields, PackedLayout, common_property_descriptor,

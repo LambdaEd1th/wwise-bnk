@@ -1,11 +1,11 @@
-use bnk_archive::{
+use std::io::Cursor;
+use wwise_bnk::{
     AudioSourceSetting, AudioSourceType, BankChunk, BankHeader, BankVersion, EmbeddedMediaLocation,
     HierarchyBody, HierarchyField, HierarchyFieldValue as Value, HierarchyFields, HierarchyKind,
     HierarchyObject, OwnedEmbeddedMedia, SoundBank, SoundBankReader, SoundHierarchyObject,
     media::{BankLinks, MediaCatalog, MediaInfo, WemInfo, external_media_id, matches_external_wem},
     to_bytes,
 };
-use std::io::Cursor;
 
 fn pcm(looping: bool) -> Vec<u8> {
     let mut wav = b"RIFF....WAVEfmt ".to_vec();

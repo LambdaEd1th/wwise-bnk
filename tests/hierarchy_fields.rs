@@ -1,4 +1,4 @@
-use bnk_archive::{HierarchyField, HierarchyFieldValue, HierarchyFields};
+use wwise_bnk::{HierarchyField, HierarchyFieldValue, HierarchyFields};
 
 #[test]
 fn hierarchy_fields_are_addressable_editable_and_wire_stable() {

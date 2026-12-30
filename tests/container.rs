@@ -1,4 +1,4 @@
-use bnk_archive::{
+use wwise_bnk::{
     BankChunk, BankHeader, BankVersion, ChunkId, DecodeOptions, RawChunk, SoundBank, from_bytes,
     from_bytes_with_options, to_bytes,
 };

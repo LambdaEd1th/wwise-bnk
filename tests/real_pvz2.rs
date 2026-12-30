@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bnk_archive::{
+use wwise_bnk::{
     BankChunk, BankVersion, HierarchyBody, HierarchyFields, HierarchyKind, SoundBank, from_bytes,
     to_bytes,
 };

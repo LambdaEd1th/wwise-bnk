@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bnk_archive::{BankChunk, from_bytes, to_bytes};
+use wwise_bnk::{BankChunk, from_bytes, to_bytes};
 
 fn collect_banks(directory: &Path, output: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(directory) else {

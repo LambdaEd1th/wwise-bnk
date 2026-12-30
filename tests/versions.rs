@@ -1,4 +1,4 @@
-use bnk_archive::{
+use wwise_bnk::{
     AudioSourceSetting, AudioSourceType, BankChunk, BankHeader, BankVersion, BusHierarchyObject,
     DialogueEvent, Event, EventAction, GameSynchronization, GameSynchronizationU1, HierarchyBody,
     HierarchyFieldValue, HierarchyFields, HierarchyKind, HierarchyObject, PlatformSetting,
@@ -1157,7 +1157,7 @@ fn sound_source_layout_changes_are_version_aware() {
                             flags: if version.before(112) { 1 } else { 0b1001 },
                             plugin_reserved: None,
                         },
-                        settings: bnk_archive::HierarchyFields::from_opaque_bytes(
+                        settings: wwise_bnk::HierarchyFields::from_opaque_bytes(
                             minimal_parameter_node(version),
                         ),
                     }),
