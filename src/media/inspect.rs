@@ -1,6 +1,6 @@
 //! Inspect an individual DIDX payload without decoding or copying its audio.
 use std::{io::Cursor, ops::Range};
-use wem_audio::{WemChunk, WemCodec, WemMetadata, WemReader};
+use wwise_wem::{WemChunk, WemCodec, WemMetadata, WemReader};
 
 /// Non-audio payloads sometimes occupy the same index as WEMs.
 #[derive(Clone, Debug, PartialEq, Eq)]

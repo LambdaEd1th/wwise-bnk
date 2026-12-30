@@ -19,7 +19,7 @@ byteorder = "1.5.1"
 serde = { version = "1.0.230", features = ["derive"], optional = true }
 serde_bytes = { version = "0.11.19", optional = true }
 thiserror = "2.0.27"
-wem-audio = { git = "https://github.com/LambdaEd1th/wem-audio.git", rev = "5586b3fefb1bc454c32f422fe77306f82957dfe9", version = "0.1.1", default-features = false }
+wwise-wem = { git = "https://github.com/LambdaEd1th/wwise-wem.git", rev = "7a7aac57866ae71a356a17383a04274886c97bb0", version = "0.1.1", default-features = false }
 
 [package.metadata.docs.rs]
 all-features = true

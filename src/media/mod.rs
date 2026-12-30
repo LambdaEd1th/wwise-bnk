@@ -7,7 +7,7 @@ mod links;
 pub use catalog::{MediaCatalog, external_media_id};
 pub use inspect::{MediaInfo, WemInfo, matches_external_wem};
 pub use links::{BankLinks, MediaEntry, SourceReference};
-pub use wem_audio::WemCodec;
+pub use wwise_wem::WemCodec;
 
 use crate::error::{BnkError, Result};
 use crate::index::EmbeddedMediaLocation;

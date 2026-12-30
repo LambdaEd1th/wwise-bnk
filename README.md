@@ -164,7 +164,7 @@ the remaining media stay in their original order.
 
 Use `MediaInfo::inspect` on an exact DIDX slice to classify WEM, Wwise
 MIDI, ADM3, FX, empty and unknown entries. Inspection uses the container
-reader from wem-audio with codec features disabled. WEM metadata includes
+reader from `wwise-wem` with codec features disabled. WEM metadata includes
 the codec, channels, sample rate, declared duration, first valid sample
 loop and available bytes. A short stream may be a prefetch or a truncated
 file. A matching filename alone cannot establish which.
