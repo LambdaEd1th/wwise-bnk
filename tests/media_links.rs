@@ -290,4 +290,35 @@ fn a_new_length_must_not_make_a_unique_source_ambiguous() {
         Err(wwise_bnk::BnkError::AmbiguousMedia { .. })
     ));
     assert_eq!(b, original);
+
+    // Replacing the *other* occurrence can also steal an unchanged link.
+    let other = BankLinks::new(&b).media[1].location;
+    assert!(matches!(
+        b.prepare_wem_replacement(other, pcm(false), 16),
+        Err(wwise_bnk::BnkError::AmbiguousMedia { .. })
+    ));
+    assert_eq!(b, original);
+}
+
+#[test]
+fn opaque_sources_are_preserved_and_require_review() {
+    let mut b = bank(pcm(false));
+    let loc = BankLinks::new(&b).media[0].location;
+    let mut object = sound(AudioSourceType::Embedded);
+    object.body = HierarchyBody::Raw(vec![1, 2, 3]);
+    b.chunks.push(BankChunk::Hierarchy(vec![object]));
+    let original = b.chunks[2].clone();
+    let pending = b.prepare_wem_replacement(loc, pcm(true), 16).unwrap();
+    assert!(pending.needs_review());
+    assert_eq!(pending.affected_objects().count(), 0);
+    pending.commit();
+    assert_eq!(b.chunks[2], original);
+    let BankChunk::Hierarchy(objects) = &mut b.chunks[2] else {
+        unreachable!()
+    };
+    objects[0].kind = HierarchyKind::MusicTrack;
+    objects[0].type_code = HierarchyKind::MusicTrack.code(BankVersion::V140).unwrap();
+    objects[0].body = HierarchyBody::MusicTrack(HierarchyFields::from_opaque_bytes(vec![0; 5]));
+    let pending = b.prepare_wem_replacement(loc, pcm(false), 16).unwrap();
+    assert!(pending.needs_review());
 }

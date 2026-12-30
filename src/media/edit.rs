@@ -128,10 +128,15 @@ impl SoundBank {
             }
         }
         let mut patches = HashMap::new();
-        let mut needs_review = self
-            .chunks
-            .iter()
-            .any(|chunk| matches!(chunk, BankChunk::Unknown(raw) if raw.id == ChunkId::HIRC));
+        let mut needs_review = self.chunks.iter().any(|chunk| match chunk {
+            BankChunk::Unknown(raw) => raw.id == ChunkId::HIRC,
+            BankChunk::Hierarchy(objects) => objects.iter().any(|object| match &object.body {
+                HierarchyBody::Raw(_) => true,
+                HierarchyBody::MusicTrack(fields) => fields.is_opaque(),
+                _ => false,
+            }),
+            _ => false,
+        });
         for source in links.sources {
             if source.source_type == AudioSourceType::Streamed {
                 continue;
@@ -178,11 +183,13 @@ impl SoundBank {
             }
             let updated = first.retarget(source);
             // A rewrite must be unique both before and after repacking.
+            // A moved or resized entry must not capture a previously unique
+            // source pointing to an untouched occurrence of the same ID.
             let ambiguous_before = duplicate
                 && entries
                     .iter()
                     .any(|c| source.matches_entry(c.before) && c.retarget(source) != source);
-            let ambiguous_after = updated != source
+            let ambiguous_after = !duplicate
                 && entries
                     .iter()
                     .any(|c| c.location != first.location && updated.matches_entry(c.after));
