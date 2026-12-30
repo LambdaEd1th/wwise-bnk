@@ -3,6 +3,8 @@
 mod catalog;
 mod inspect;
 mod links;
+mod pair;
+pub(crate) use pair::{missing_data, validate_media_pairs};
 
 pub use catalog::{MediaCatalog, external_media_id};
 pub use inspect::{MediaInfo, WemInfo, matches_external_wem};
@@ -11,59 +13,9 @@ pub use wwise_wem::WemCodec;
 
 use crate::error::{BnkError, Result};
 use crate::index::EmbeddedMediaLocation;
-use crate::types::{
-    BankChunk, ChunkId, EmbeddedMedia, MediaIndexEntry, OwnedEmbeddedMedia, SoundBank,
-};
+use crate::types::{BankChunk, MediaIndexEntry, OwnedEmbeddedMedia, SoundBank};
 
 impl SoundBank {
-    /// Resolve the first DIDX/DATA pair into borrowed embedded WEM payloads.
-    pub fn embedded_media(&self) -> Result<Vec<EmbeddedMedia<'_>>> {
-        let Some(index_position) = self
-            .chunks
-            .iter()
-            .position(|chunk| matches!(chunk, BankChunk::MediaIndex(_)))
-        else {
-            return Ok(Vec::new());
-        };
-        let BankChunk::MediaIndex(entries) = &self.chunks[index_position] else {
-            unreachable!()
-        };
-        let Some(BankChunk::MediaData(data)) = self.chunks.get(index_position + 1) else {
-            return Err(BnkError::MissingChunk {
-                chunk: ChunkId::DATA.0,
-                context: "DIDX must be immediately followed by DATA",
-            });
-        };
-
-        let mut media = Vec::with_capacity(entries.len());
-        for entry in entries {
-            if entry.id == 0 && entry.offset == 1 && entry.size == 0 {
-                media.push(EmbeddedMedia {
-                    id: entry.id,
-                    data: &[],
-                });
-                continue;
-            }
-            let begin = entry.offset as usize;
-            let end = begin
-                .checked_add(entry.size as usize)
-                .ok_or(BnkError::IntegerOverflow {
-                    context: "DIDX media range",
-                })?;
-            let payload = data.get(begin..end).ok_or(BnkError::MediaOutOfBounds {
-                id: entry.id,
-                offset: entry.offset,
-                size: entry.size,
-                data_len: data.len(),
-            })?;
-            media.push(EmbeddedMedia {
-                id: entry.id,
-                data: payload,
-            });
-        }
-        Ok(media)
-    }
-
     /// Replace or create the first DIDX/DATA pair.
     ///
     /// Payloads are aligned relative to the beginning of DATA. Existing banks
@@ -163,21 +115,7 @@ impl SoundBank {
             } else if entry.id == 0 && entry.offset == 1 && entry.size == 0 {
                 Vec::new()
             } else {
-                let begin = entry.offset as usize;
-                let end =
-                    begin
-                        .checked_add(entry.size as usize)
-                        .ok_or(BnkError::IntegerOverflow {
-                            context: "DIDX media range",
-                        })?;
-                data.get(begin..end)
-                    .ok_or(BnkError::MediaOutOfBounds {
-                        id: entry.id,
-                        offset: entry.offset,
-                        size: entry.size,
-                        data_len: data.len(),
-                    })?
-                    .to_vec()
+                data[entry.data_range(data.len())?].to_vec()
             };
             media.push(OwnedEmbeddedMedia {
                 id: entry.id,

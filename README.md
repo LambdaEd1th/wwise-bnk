@@ -117,6 +117,12 @@ bank.copy_embedded_media(123, &mut wem)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+The reader caches DIDX tables and builds the first-ID lookup on demand.
+Keep its input unchanged while the reader is in use. For duplicate IDs, use
+`read_embedded_media_at` or `copy_embedded_media_at` with a location from
+`read_links()`. Permissive link scans omit unreadable indexes, but explicit
+extraction reports the parse error and leaves the original chunk available.
+
 ## Embedded WEM media
 
 ```rust
@@ -196,8 +202,20 @@ against the source plug-in. Rebuild after edits.
 a WEM with an incomplete file. Extracting a fragment always preserves the
 original bytes. No operation automatically edits an external file.
 
-For an optional local corpus check, set `BNK_PVZ2_12_7_1` to the unpacked
-resource directory and run `cargo test --test media_corpus`.
+## Local reference tests
+
+The normal test suite uses synthetic data. Opt into the private fixture
+suites with a directory containing the matching unpacked resources.
+
+```sh
+export BNK_PVZ2_12_7_1=/path/to/12.7.1_unpacked
+cargo test --test real_pvz2 pvz2_12_7_1 -- --ignored
+cargo test --test media_corpus -- --ignored
+BNK_PVZ2_2014=/path/to/2014 cargo test --test real_pvz2 wwise_2014 -- --ignored
+BNK_WORKSPACE=/path/to/banks cargo test --test workspace_corpus -- --ignored
+```
+
+Missing directories and empty runs fail explicitly when requested.
 
 ## License
 

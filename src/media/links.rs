@@ -64,7 +64,7 @@ impl BankLinks {
             match chunk {
                 BankChunk::MediaIndex(entries) => {
                     if let Some(BankChunk::MediaData(data)) = bank.chunks.get(index + 1) {
-                        links.add_entries(index, entries, data.len() as u64);
+                        links.add_entries(index, entries, data.len());
                     }
                 }
                 BankChunk::Hierarchy(objects) => links.add_sources(index, objects, bank.version()),
@@ -74,12 +74,9 @@ impl BankLinks {
         links
     }
 
-    fn add_entries(&mut self, index_chunk: usize, entries: &[MediaIndexEntry], size: u64) {
+    fn add_entries(&mut self, index_chunk: usize, entries: &[MediaIndexEntry], size: usize) {
         for (entry_index, &entry) in entries.iter().enumerate() {
-            if entry.id == 0
-                || entry.size == 0
-                || u64::from(entry.offset) + u64::from(entry.size) > size
-            {
+            if entry.id == 0 || entry.size == 0 || entry.data_range(size).is_err() {
                 continue;
             }
             self.media.push(MediaEntry {
@@ -198,9 +195,8 @@ impl<R: Read + Seek> SoundBankReader<R> {
                 ChunkId::DIDX => {
                     if let Some(data) = self.chunk_locations().get(index + 1).copied()
                         && data.id == ChunkId::DATA
-                        && let BankChunk::MediaIndex(entries) = self.read_chunk(index)?
                     {
-                        links.add_entries(index, &entries, u64::from(data.size));
+                        links.add_entries(index, self.linked_index(index)?, data.size as usize);
                     }
                 }
                 ChunkId::HIRC => {

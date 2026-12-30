@@ -7,6 +7,7 @@ use byteorder::{ByteOrder, LittleEndian};
 use crate::error::{BnkError, Result};
 use crate::hierarchy::{decode_dialogue_fields, decode_event_action_fields, decode_fields};
 use crate::limits::{DecodeLimits, DecodeOptions, ValidationMode};
+use crate::media::validate_media_pairs;
 use crate::semantics::{EnumerationKind, PackedLayout};
 use crate::types::*;
 use crate::version::BankVersion;
@@ -356,7 +357,7 @@ pub(super) fn ensure_enumeration(
     }
 }
 
-fn parse_media_index(
+pub(crate) fn parse_media_index(
     bytes: &[u8],
     offset: usize,
     options: DecodeOptions,
@@ -391,50 +392,6 @@ fn parse_media_index(
         });
     }
     Ok(entries)
-}
-
-pub(crate) fn validate_media_pairs(chunks: &[BankChunk]) -> Result<()> {
-    for (index, chunk) in chunks.iter().enumerate() {
-        let BankChunk::MediaIndex(entries) = chunk else {
-            continue;
-        };
-        let Some(BankChunk::MediaData(data)) = chunks.get(index + 1) else {
-            return Err(BnkError::MissingChunk {
-                chunk: ChunkId::DATA.0,
-                context: "DIDX must be immediately followed by DATA",
-            });
-        };
-        for entry in entries {
-            if entry.id == 0 {
-                if entry.offset != 1 || entry.size != 0 {
-                    return Err(BnkError::invalid(
-                        "DIDX reserved media entry",
-                        0,
-                        format!(
-                            "identifier zero requires offset 1 and size 0, found offset {} and size {}",
-                            entry.offset, entry.size
-                        ),
-                    ));
-                }
-                continue;
-            }
-            let begin = entry.offset as usize;
-            let end = begin
-                .checked_add(entry.size as usize)
-                .ok_or(BnkError::IntegerOverflow {
-                    context: "DIDX media range",
-                })?;
-            if end > data.len() {
-                return Err(BnkError::MediaOutOfBounds {
-                    id: entry.id,
-                    offset: entry.offset,
-                    size: entry.size,
-                    data_len: data.len(),
-                });
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn validate_twinning_chunks(version: BankVersion, chunks: &[BankChunk]) -> Result<()> {

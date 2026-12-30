@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+mod support;
 
 use wwise_bnk::{
     BankChunk, BankVersion, HierarchyBody, HierarchyFields, HierarchyKind, SoundBank, from_bytes,
@@ -16,23 +17,6 @@ fn assert_structured(fields: &HierarchyFields, path: &Path, kind: HierarchyKind)
         "{} contains an unparsed {kind:?} payload",
         path.display()
     );
-}
-
-fn collect_banks(directory: &Path, output: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_banks(&path, output);
-        } else if path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("bnk"))
-        {
-            output.push(path);
-        }
-    }
 }
 
 fn assert_bank_is_structured(bank: &SoundBank, path: &Path) -> usize {
@@ -89,16 +73,8 @@ fn assert_bank_is_structured(bank: &SoundBank, path: &Path) -> usize {
     hierarchy_objects
 }
 
-fn validate_corpus(root: &Path, version: BankVersion) -> Option<(usize, usize)> {
-    if !root.exists() {
-        eprintln!("skipping real BNK test: {} is unavailable", root.display());
-        return None;
-    }
-    let mut paths = Vec::new();
-    collect_banks(root, &mut paths);
-    paths.sort();
-    assert!(!paths.is_empty(), "no BNK fixtures found");
-
+fn validate_corpus(var: &str, version: BankVersion) -> (usize, usize) {
+    let paths = support::fixtures(var, &["bnk"]);
     let mut hierarchy_objects = 0usize;
     for path in &paths {
         let bytes = fs::read(path).unwrap_or_else(|error| {
@@ -124,28 +100,23 @@ fn validate_corpus(root: &Path, version: BankVersion) -> Option<(usize, usize)> 
             path.display()
         );
     }
-    Some((paths.len(), hierarchy_objects))
+    (paths.len(), hierarchy_objects)
 }
 
 #[test]
+#[ignore = "requires BNK_PVZ2_12_7_1"]
 fn pvz2_12_7_1_banks_round_trip_byte_exactly() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../pvz2/test_data/12.7.1_unpacked");
-    let Some((banks, hierarchy_objects)) = validate_corpus(&root, BankVersion::V140) else {
-        return;
-    };
-
-    assert_eq!(banks, 399);
-    assert_eq!(hierarchy_objects, 19_944);
+    assert_eq!(
+        validate_corpus("BNK_PVZ2_12_7_1", BankVersion::V140),
+        (399, 19_944)
+    );
 }
 
 #[test]
+#[ignore = "requires BNK_PVZ2_2014"]
 fn pvz2_wwise_2014_banks_round_trip_byte_exactly() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../pvz2-toolkit/test_data");
-    let Some((banks, hierarchy_objects)) = validate_corpus(&root, BankVersion::V112) else {
-        return;
-    };
-
-    assert_eq!(banks, 87);
-    assert_eq!(hierarchy_objects, 6_462);
+    assert_eq!(
+        validate_corpus("BNK_PVZ2_2014", BankVersion::V112),
+        (87, 6_462)
+    );
 }

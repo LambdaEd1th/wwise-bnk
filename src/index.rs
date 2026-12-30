@@ -96,7 +96,9 @@ impl SoundBankIndex {
         let BankChunk::Hierarchy(objects) = bank.chunks.get(location.chunk_index)? else {
             return None;
         };
-        objects.get(location.object_index)
+        objects
+            .get(location.object_index)
+            .filter(|object| object.id == id)
     }
 
     pub fn embedded_media_locations(&self, id: Identifier) -> &[EmbeddedMediaLocation] {
@@ -123,71 +125,6 @@ impl SoundBankIndex {
 }
 
 impl SoundBank {
-    /// Resolve one exact occurrence, including banks with duplicate IDs.
-    pub fn media_at(&self, location: EmbeddedMediaLocation) -> Result<EmbeddedMedia<'_>> {
-        if location.index_chunk.checked_add(1) != Some(location.data_chunk) {
-            return Err(BnkError::invalid(
-                "embedded media location",
-                0,
-                "DIDX and DATA must be adjacent",
-            ));
-        }
-        let BankChunk::MediaIndex(entries) = self
-            .chunks
-            .get(location.index_chunk)
-            .ok_or_else(|| BnkError::invalid("media index", 0, "indexed DIDX chunk is missing"))?
-        else {
-            return Err(BnkError::invalid(
-                "media index",
-                0,
-                "indexed chunk is no longer DIDX; rebuild SoundBankIndex after mutations",
-            ));
-        };
-        let entry = entries.get(location.entry_index).ok_or_else(|| {
-            BnkError::invalid(
-                "media index",
-                0,
-                "indexed DIDX entry is missing; rebuild SoundBankIndex after mutations",
-            )
-        })?;
-        let BankChunk::MediaData(data) =
-            self.chunks
-                .get(location.data_chunk)
-                .ok_or(BnkError::MissingChunk {
-                    chunk: ChunkId::DATA.0,
-                    context: "indexed DIDX entry",
-                })?
-        else {
-            return Err(BnkError::invalid(
-                "media index",
-                0,
-                "indexed chunk is no longer DATA; rebuild SoundBankIndex after mutations",
-            ));
-        };
-        if entry.id == 0 && entry.offset == 1 && entry.size == 0 {
-            return Ok(EmbeddedMedia {
-                id: entry.id,
-                data: &[],
-            });
-        }
-        let begin = entry.offset as usize;
-        let end = begin
-            .checked_add(entry.size as usize)
-            .ok_or(BnkError::IntegerOverflow {
-                context: "DIDX media range",
-            })?;
-        let payload = data.get(begin..end).ok_or(BnkError::MediaOutOfBounds {
-            id: entry.id,
-            offset: entry.offset,
-            size: entry.size,
-            data_len: data.len(),
-        })?;
-        Ok(EmbeddedMedia {
-            id: entry.id,
-            data: payload,
-        })
-    }
-
     pub fn build_index(&self) -> SoundBankIndex {
         SoundBankIndex::new(self)
     }

@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+mod support;
 
 use wwise_bnk::{
     AudioSourceType, SoundBankReader, from_bytes,
@@ -10,30 +10,10 @@ use wwise_bnk::{
     to_bytes,
 };
 
-fn collect(root: &Path, files: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(root).unwrap() {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        if kind.is_dir() {
-            collect(&entry.path(), files);
-        } else if kind.is_file()
-            && entry
-                .path()
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("bnk") || e.eq_ignore_ascii_case("wem"))
-        {
-            files.push(entry.path());
-        }
-    }
-}
-
 #[test]
+#[ignore = "requires BNK_PVZ2_12_7_1"]
 fn pvz2_media_and_remote_references_agree() {
-    let Some(root) = std::env::var_os("BNK_PVZ2_12_7_1") else {
-        return;
-    };
-    let mut files = Vec::new();
-    collect(Path::new(&root), &mut files);
+    let files = support::fixtures("BNK_PVZ2_12_7_1", &["bnk", "wem"]);
     let mut catalog = MediaCatalog::default();
     let mut counts = [0; 6];
     let mut partials = Vec::new();

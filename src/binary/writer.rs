@@ -4,14 +4,13 @@ use std::io::Write;
 
 use byteorder::{LittleEndian, WriteBytesExt};
 
-use super::reader::{
-    check_count_fit, ensure_enumeration, validate_media_pairs, validate_twinning_chunks,
-};
+use super::reader::{check_count_fit, ensure_enumeration, validate_twinning_chunks};
 use crate::error::{BnkError, Result};
 use crate::hierarchy::{
     HierarchyFields, decode_dialogue_fields, decode_event_action_fields, decode_fields,
 };
 use crate::limits::{DecodeLimits, ValidationMode};
+use crate::media::validate_media_pairs;
 use crate::semantics::{EnumerationKind, PackedLayout};
 use crate::types::*;
 use crate::version::BankVersion;

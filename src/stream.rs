@@ -4,16 +4,20 @@
 //! decode selected chunks or copy one embedded WEM without allocating the
 //! complete DATA chunk.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+mod media;
+
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
 
 use byteorder::{ByteOrder, LittleEndian};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::binary::{parse_chunk, parse_header, validate_media_pairs, validate_twinning_chunks};
+use crate::binary::{parse_chunk, parse_header, validate_twinning_chunks};
 use crate::error::{BnkError, Result};
 use crate::limits::{DecodeOptions, ValidationMode};
-use crate::types::{BankChunk, BankHeader, ChunkId, MediaIndexEntry, SoundBank};
+use crate::media::{missing_data, validate_media_pairs};
+use crate::types::{BankChunk, BankHeader, ChunkId, SoundBank};
 use crate::version::BankVersion;
 
 /// Location of one chunk body in a seekable BNK stream.
@@ -26,12 +30,14 @@ pub struct ChunkLocation {
     pub size: u32,
 }
 
-/// Lazy reader for large BNK files.
+/// Lazy reader for large BNK files. Chunk locations and requested DIDX tables
+/// are cached. Keep the underlying file unchanged while using the reader.
 pub struct SoundBankReader<R> {
     source: R,
     header: BankHeader,
     chunks: Vec<ChunkLocation>,
     options: DecodeOptions,
+    indexes: HashMap<usize, media::CachedIndex>,
 }
 
 impl<R: Read + Seek> SoundBankReader<R> {
@@ -114,6 +120,7 @@ impl<R: Read + Seek> SoundBankReader<R> {
             header,
             chunks,
             options,
+            indexes: HashMap::new(),
         })
     }
 
@@ -164,78 +171,8 @@ impl<R: Read + Seek> SoundBankReader<R> {
         })
     }
 
-    /// Read one embedded WEM without materializing the complete DATA chunk.
-    pub fn read_embedded_media(&mut self, id: u32) -> Result<Option<Vec<u8>>> {
-        let Some((entry, data)) = self.find_media(id)? else {
-            return Ok(None);
-        };
-        let mut bytes = vec![0_u8; entry.size as usize];
-        read_exact_at(
-            &mut self.source,
-            data.data_offset + u64::from(entry.offset),
-            &mut bytes,
-        )?;
-        Ok(Some(bytes))
-    }
-
-    /// Stream one embedded WEM to a writer without allocating its payload.
-    pub fn copy_embedded_media(&mut self, id: u32, mut output: impl Write) -> Result<bool> {
-        let Some((entry, data)) = self.find_media(id)? else {
-            return Ok(false);
-        };
-        let offset = data.data_offset + u64::from(entry.offset);
-        self.source
-            .seek(SeekFrom::Start(offset))
-            .map_err(|error| BnkError::io_at(offset, error))?;
-        let mut remaining = u64::from(entry.size);
-        let mut buffer = [0_u8; 64 * 1024];
-        while remaining != 0 {
-            let amount = usize::try_from(remaining.min(buffer.len() as u64))
-                .expect("bounded by buffer length");
-            self.source
-                .read_exact(&mut buffer[..amount])
-                .map_err(|error| {
-                    BnkError::io_at(offset + u64::from(entry.size) - remaining, error)
-                })?;
-            output
-                .write_all(&buffer[..amount])
-                .map_err(|error| BnkError::io_at(0, error))?;
-            remaining -= amount as u64;
-        }
-        Ok(true)
-    }
-
     pub fn into_inner(self) -> R {
         self.source
-    }
-
-    fn find_media(&mut self, id: u32) -> Result<Option<(MediaIndexEntry, ChunkLocation)>> {
-        for index in 0..self.chunks.len() {
-            if self.chunks[index].id != ChunkId::DIDX {
-                continue;
-            }
-            let Some(data) = self.chunks.get(index + 1).copied() else {
-                return Err(BnkError::MissingChunk {
-                    chunk: ChunkId::DATA.0,
-                    context: "DIDX must be immediately followed by DATA",
-                });
-            };
-            if data.id != ChunkId::DATA {
-                return Err(BnkError::MissingChunk {
-                    chunk: ChunkId::DATA.0,
-                    context: "DIDX must be immediately followed by DATA",
-                });
-            }
-            let BankChunk::MediaIndex(entries) = self.read_chunk(index)? else {
-                unreachable!("DIDX location must decode as MediaIndex");
-            };
-            let Some(entry) = entries.into_iter().find(|entry| entry.id == id) else {
-                continue;
-            };
-            validate_media_range(entry, data)?;
-            return Ok(Some((entry, data)));
-        }
-        Ok(None)
     }
 }
 
@@ -251,10 +188,7 @@ fn validate_chunk_locations(
         if chunk.id == ChunkId::DIDX
             && chunks.get(index + 1).map(|next| next.id) != Some(ChunkId::DATA)
         {
-            return Err(BnkError::MissingChunk {
-                chunk: ChunkId::DATA.0,
-                context: "DIDX must be immediately followed by DATA",
-            });
+            return Err(missing_data());
         }
     }
     if !validation.is_twinning_compatible() {
@@ -294,38 +228,6 @@ fn ensure_range(file_size: u64, offset: u64, size: u64, context: &'static str) -
             offset,
             needed: size as usize,
             remaining: file_size.saturating_sub(offset) as usize,
-        })
-    } else {
-        Ok(())
-    }
-}
-
-fn validate_media_range(entry: MediaIndexEntry, data: ChunkLocation) -> Result<()> {
-    if entry.id == 0 {
-        if entry.offset == 1 && entry.size == 0 {
-            return Ok(());
-        }
-        return Err(BnkError::invalid(
-            "DIDX reserved media entry",
-            data.data_offset as usize,
-            format!(
-                "identifier zero requires offset 1 and size 0, found offset {} and size {}",
-                entry.offset, entry.size
-            ),
-        ));
-    }
-    let end = entry
-        .offset
-        .checked_add(entry.size)
-        .ok_or(BnkError::IntegerOverflow {
-            context: "DIDX media range",
-        })?;
-    if end > data.size {
-        Err(BnkError::MediaOutOfBounds {
-            id: entry.id,
-            offset: entry.offset,
-            size: entry.size,
-            data_len: data.size as usize,
         })
     } else {
         Ok(())
