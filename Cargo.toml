@@ -1,6 +1,6 @@
 [package]
 name = "wwise-bnk"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 authors = ["ed1th"]
 categories = ["encoding", "parser-implementations", "multimedia::audio"]
@@ -18,8 +18,8 @@ serde = ["dep:serde", "dep:serde_bytes"]
 byteorder = "1.5.1"
 serde = { version = "1.0.230", features = ["derive"], optional = true }
 serde_bytes = { version = "0.11.19", optional = true }
-thiserror = "2.0.27"
-wwise-wem = { git = "https://github.com/LambdaEd1th/wwise-wem.git", rev = "772a4010de85a68333edaad454195a5fcc65f18d", version = "0.1.1", default-features = false }
+thiserror = "2.0.32"
+wwise-wem = { git = "https://github.com/LambdaEd1th/wwise-wem.git", rev = "03c7ce0ee56df3b9d04a61b0f772ce024f407ee9", version = "0.2.0", default-features = false }
 
 [package.metadata.docs.rs]
 all-features = true
